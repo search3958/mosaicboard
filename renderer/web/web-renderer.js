@@ -82,16 +82,6 @@ export function iconClass(name) {
   return `mb-symbol mb-icon-${name}`;
 }
 
-/** "markRead" -> "Mark read", used for snackbar action labels. */
-export function actionLabel(handler) {
-  const spaced = String(handler ?? '')
-    .replace(/[_-]+/g, ' ')
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .trim();
-  if (spaced.length === 0) return 'Action';
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1).toLowerCase();
-}
-
 export class WebRenderer {
   /**
    * @param {object} options

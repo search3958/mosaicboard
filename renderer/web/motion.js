@@ -28,8 +28,6 @@ export const EASING = Object.freeze({
   close: 'cubic-bezier(1, 0, 0.52, 0.94)',
 });
 
-export const TRANSITION_MODES = Object.freeze(['smooth', 'fullscreen', 'instant']);
-
 function mediaQuery() {
   return typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
 }
