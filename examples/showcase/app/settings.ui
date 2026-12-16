@@ -1,0 +1,12 @@
+<window title="Settings">
+    <column padding="8" spacing="8">
+        <text size="16">Settings screen</text>
+        <text bind="visits">0</text>
+        <button id="bump" on-click="bumpVisits">Increase visits</button>
+        <text>Shared note:</text>
+        <input id="note2" bind="note" placeholder="Note (shared state)"/>
+        <button id="readNote" on-click="readNote">Read note</button>
+        <text id="messages" bind="message">Ready</text>
+        <button id="back" on-click="back">Back</button>
+    </column>
+</window>

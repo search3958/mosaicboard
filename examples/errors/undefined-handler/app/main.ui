@@ -1,0 +1,5 @@
+<window title="Undefined handler">
+    <column>
+        <button on-click="missingAction">Does nothing</button>
+    </column>
+</window>

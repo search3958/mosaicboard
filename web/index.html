@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mosaicboard web runtime</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="page-header">
+    <div class="page-brand">
+      <h1>mosaicboard</h1>
+      <p>Web runtime — UI markup + Wren (WebAssembly)</p>
+    </div>
+    <nav class="demo-links" aria-label="Sample applications">
+      <a href="?app=../examples/counter/manifest.json">Counter</a>
+      <a href="?app=../examples/showcase/manifest.json">Showcase</a>
+      <a href="?app=../examples/errors/parse-error/manifest.json">Parse error</a>
+      <a href="?app=../examples/errors/undefined-handler/manifest.json">Undefined handler</a>
+      <a href="?app=../examples/errors/runtime-error/manifest.json">Runtime error</a>
+    </nav>
+  </header>
+  <main id="app-root" class="app-root"></main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

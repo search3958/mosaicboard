@@ -1,0 +1,12 @@
+{
+  "name": "mosaicboard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Cross-platform UI runtime combining HTML-like UI markup with Wren",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "serve": "node tools/serve.mjs",
+    "build:wren": "sh wren/build.sh"
+  }
+}

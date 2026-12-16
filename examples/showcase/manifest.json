@@ -1,0 +1,15 @@
+{
+  "name": "Showcase",
+  "version": "1.0.0",
+  "description": "Image, space, show/hide, alert, log and navigation demo",
+  "entry": {
+    "ui": "app/main.ui",
+    "wren": "app/main.wren"
+  },
+  "screens": {
+    "settings": "app/settings.ui"
+  },
+  "runtime": {
+    "logLevel": "info"
+  }
+}

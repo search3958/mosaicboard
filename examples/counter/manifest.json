@@ -1,0 +1,12 @@
+{
+  "name": "Counter",
+  "version": "1.0.0",
+  "description": "Minimal counter, input binding and Wren event demo",
+  "entry": {
+    "ui": "app/main.ui",
+    "wren": "app/main.wren"
+  },
+  "runtime": {
+    "logLevel": "info"
+  }
+}

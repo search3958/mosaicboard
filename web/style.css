@@ -1,0 +1,117 @@
+/* Renderer-side styles only. The UI language itself has no CSS. */
+
+:root {
+  color-scheme: light dark;
+  --mb-border: #c9c9c9;
+  --mb-muted: #666;
+  --mb-error-bg: #fdecec;
+  --mb-error-border: #b3261e;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  line-height: 1.5;
+}
+
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 24px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--mb-border);
+}
+
+.page-brand h1 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.page-brand p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--mb-muted);
+}
+
+.demo-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.app-root {
+  padding: 20px;
+  max-width: 720px;
+}
+
+/* --- UI components (native look & feel is left to the platform) --- */
+.mb-window {
+  border: 1px solid var(--mb-border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: Canvas;
+  color: CanvasText;
+}
+
+.mb-window-title {
+  padding: 8px 12px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--mb-border);
+}
+
+.mb-window-content {
+  padding: 12px;
+}
+
+.mb-column {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mb-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.mb-text { white-space: pre-wrap; }
+.mb-space { flex: 0 0 auto; min-width: 1px; min-height: 1px; }
+.mb-image { display: block; max-width: 100%; }
+
+[hidden] { display: none !important; }
+
+/* --- error panel --- */
+.mb-error-panel {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--mb-error-border);
+  border-radius: 6px;
+  background: var(--mb-error-bg);
+  color: #4a0d0a;
+  font-size: 13px;
+}
+
+.mb-error-heading {
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.mb-error-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.mb-error-item {
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}

@@ -1,0 +1,660 @@
+// Platform-independent runtime: loads an app, parses and validates the UI tree,
+// owns state, binds events, drives the Wren VM and asks the renderer for
+// targeted updates. Renderers never parse UI files; the runtime never touches
+// the DOM.
+
+import { MosaicError, ErrorCodes, asMosaicError } from './errors.js';
+import { Logger, isLogLevel } from './logger.js';
+import { parseUi } from './parser.js';
+import { validateUiTree, walkElements, textContent, elementLabel } from './validator.js';
+import { StateStore } from './state.js';
+import { EventManager } from './events.js';
+import { UI_PRELUDE } from './wren-engine.js';
+
+const VALUE_BEARING = new Set(['text', 'input', 'button']);
+const MANIFEST_FIELDS = new Set(['name', 'version', 'description', 'entry', 'runtime', 'screens']);
+
+/**
+ * Validates manifest.json. It only carries app metadata, entry points and
+ * runtime settings — never UI structure or program logic.
+ */
+export function validateManifest(manifest, { file = 'manifest.json' } = {}) {
+  const fail = (message) => { throw new MosaicError(ErrorCodes.MANIFEST_INVALID, message, { file }); };
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    fail('manifest.json must contain a JSON object');
+  }
+  for (const key of Object.keys(manifest)) {
+    if (!MANIFEST_FIELDS.has(key)) fail(`Unknown manifest field '${key}'`);
+  }
+  if (typeof manifest.name !== 'string' || manifest.name.trim().length === 0) {
+    fail(`Manifest field 'name' must be a non-empty string`);
+  }
+  if (manifest.version !== undefined && typeof manifest.version !== 'string') {
+    fail(`Manifest field 'version' must be a string`);
+  }
+  if (manifest.description !== undefined && typeof manifest.description !== 'string') {
+    fail(`Manifest field 'description' must be a string`);
+  }
+  if (!manifest.entry || typeof manifest.entry !== 'object' || Array.isArray(manifest.entry)) {
+    fail(`Manifest field 'entry' must be an object with 'ui' and 'wren' paths`);
+  }
+  for (const key of Object.keys(manifest.entry)) {
+    if (key !== 'ui' && key !== 'wren') fail(`Unknown field 'entry.${key}' in manifest.json`);
+  }
+  for (const key of ['ui', 'wren']) {
+    if (typeof manifest.entry[key] !== 'string' || manifest.entry[key].trim().length === 0) {
+      fail(`Manifest field 'entry.${key}' must be a non-empty string`);
+    }
+  }
+  if (manifest.screens !== undefined) {
+    if (!manifest.screens || typeof manifest.screens !== 'object' || Array.isArray(manifest.screens)) {
+      fail(`Manifest field 'screens' must be an object mapping screen names to UI paths`);
+    }
+    for (const [name, path] of Object.entries(manifest.screens)) {
+      if (name === 'main') fail(`Manifest field 'screens' must not redefine the default screen 'main'`);
+      if (typeof path !== 'string' || path.trim().length === 0) {
+        fail(`Manifest field 'screens.${name}' must be a non-empty string path`);
+      }
+    }
+  }
+  if (manifest.runtime !== undefined) {
+    if (!manifest.runtime || typeof manifest.runtime !== 'object' || Array.isArray(manifest.runtime)) {
+      fail(`Manifest field 'runtime' must be an object`);
+    }
+    for (const key of Object.keys(manifest.runtime)) {
+      if (key !== 'logLevel' && key !== 'appClass') fail(`Unknown field 'runtime.${key}' in manifest.json`);
+    }
+    if (manifest.runtime.logLevel !== undefined && !isLogLevel(manifest.runtime.logLevel)) {
+      fail(`Manifest field 'runtime.logLevel' must be one of debug, info, warn, error`);
+    }
+    if (manifest.runtime.appClass !== undefined && (typeof manifest.runtime.appClass !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(manifest.runtime.appClass))) {
+      fail(`Manifest field 'runtime.appClass' must be a valid Wren class name`);
+    }
+  }
+  return manifest;
+}
+
+export class MosaicRuntime {
+  /**
+   * @param {object} options
+   * @param {{resolve: Function, loadText: Function}} options.loader
+   * @param {object} options.renderer Renderer implementation (e.g. WebRenderer)
+   * @param {import('./wren-engine.js').WrenEngine} options.engine
+   * @param {Logger} [options.logger]
+   * @param {(error: MosaicError) => void} [options.onError]
+   */
+  constructor({ loader, renderer, engine, logger = null, onError = null }) {
+    if (!loader) throw new TypeError('MosaicRuntime requires a loader');
+    if (!engine) throw new TypeError('MosaicRuntime requires a WrenEngine');
+    this.loader = loader;
+    this.renderer = renderer ?? null;
+    this.engine = engine;
+    this.logger = logger ?? new Logger({ scope: 'mosaicboard' });
+    this.onError = onError;
+
+    this.state = new StateStore();
+    this.events = new EventManager();
+    this.errors = [];
+
+    this.manifest = null;
+    this.manifestUrl = null;
+    this.manifestFile = 'manifest.json';
+    this.appClass = 'App';
+    this.uiFile = null;
+    this.wrenFile = null;
+    this.uiUrl = null;
+    this.wrenUrl = null;
+    this.currentScreen = 'main';
+
+    this.tree = null;
+    this.idIndex = new Map();
+    this.bindings = new Map();
+    this._unsubscribers = [];
+    this._mounted = false;
+    this._started = false;
+    this._pendingNavigate = null;
+
+    this._uiApi = {
+      set: (id, value, kind) => this._uiSet(id, value, kind),
+      get: (id) => this._uiGet(id),
+      show: (id) => this._uiSetVisible(id, true),
+      hide: (id) => this._uiSetVisible(id, false),
+      navigate: (screen) => this._uiNavigate(screen),
+      alert: (message) => this._uiAlert(message),
+      log: (message) => this._uiLog(message),
+    };
+  }
+
+  get started() {
+    return this._started;
+  }
+
+  /** Loads manifest.json and boots the application. Throws MosaicError on failure. */
+  async start(manifestUrl) {
+    this.manifestUrl = manifestUrl;
+    const manifestText = await this._loadText(
+      manifestUrl,
+      ErrorCodes.MANIFEST_NOT_FOUND,
+      `Manifest file not found: ${this.manifestFile}`,
+      { file: this.manifestFile },
+    );
+    let manifest;
+    try {
+      manifest = JSON.parse(manifestText);
+    } catch (err) {
+      throw new MosaicError(ErrorCodes.MANIFEST_INVALID, `manifest.json is not valid JSON: ${err.message}`, {
+        file: this.manifestFile,
+        cause: err,
+      });
+    }
+    validateManifest(manifest, { file: this.manifestFile });
+    this.manifest = manifest;
+    if (manifest.runtime?.logLevel) this.logger.setLevel(manifest.runtime.logLevel);
+    if (manifest.runtime?.appClass) this.appClass = manifest.runtime.appClass;
+
+    this.uiFile = manifest.entry.ui;
+    this.wrenFile = manifest.entry.wren;
+    this.uiUrl = this.loader.resolve(manifestUrl, this.uiFile);
+    this.wrenUrl = this.loader.resolve(manifestUrl, this.wrenFile);
+
+    const [uiSource, wrenSource] = await Promise.all([
+      this._loadText(this.uiUrl, ErrorCodes.UI_FILE_NOT_FOUND, `UI file not found: ${this.uiFile}`, { file: this.uiFile }),
+      this._loadText(this.wrenUrl, ErrorCodes.WREN_FILE_NOT_FOUND, `Wren file not found: ${this.wrenFile}`, { file: this.wrenFile }),
+    ]);
+
+    await this._boot(uiSource, wrenSource);
+  }
+
+  async _loadText(url, missingCode, message, details = {}) {
+    try {
+      return await this.loader.loadText(url);
+    } catch (err) {
+      if (err instanceof MosaicError) throw err;
+      throw new MosaicError(missingCode, message, { ...details, cause: err?.message ?? String(err) });
+    }
+  }
+
+  async _boot(uiSource, wrenSource) {
+    const root = parseUi(uiSource, { file: this.uiFile });
+    validateUiTree(root, { file: this.uiFile });
+
+    // Install the tree and state bindings first so UI API calls made from the
+    // App constructor already see elements and state.
+    this._installTree(root);
+
+    this.engine.init();
+    this.engine.attachUi(this._uiApi);
+    this.engine.interpret('main', UI_PRELUDE, 'UI prelude');
+    this.engine.interpret('main', wrenSource, this.wrenFile);
+
+    if (!this.engine.hasVariable('main', this.appClass)) {
+      throw new MosaicError(
+        ErrorCodes.WREN_APP_NOT_FOUND,
+        `${this.wrenFile} must define class '${this.appClass}'`,
+        { file: this.wrenFile },
+      );
+    }
+
+    this._validateHandlers(root, this.uiFile);
+
+    if (!this.engine.hasMethod(this.appClass, 'new()', true)) {
+      throw new MosaicError(
+        ErrorCodes.WREN_APP_INSTANTIATION_ERROR,
+        `Class '${this.appClass}' must define a constructor 'construct new()'`,
+        { file: this.wrenFile },
+      );
+    }
+    this.engine.instantiate(this.appClass, this.wrenFile);
+
+    this._bindEvents(root);
+    this._mountRenderer();
+    this._started = true;
+
+    let elementCount = 0;
+    walkElements(root, () => { elementCount += 1; });
+    this.logger.info(
+      `Loaded app "${this.manifest.name}": ${elementCount} elements, ${this.events.size} event handlers, ${this.state.keys().length} state keys (${this.uiFile}, ${this.wrenFile})`,
+    );
+
+    if (this._pendingNavigate) {
+      const screen = this._pendingNavigate;
+      this._pendingNavigate = null;
+      await this.navigate(screen);
+    }
+  }
+
+  // --- tree, state bindings and events ---------------------------------------------
+
+  _installTree(root) {
+    this._clearBindings();
+    this.tree = root;
+    this.idIndex = new Map();
+    this.bindings = new Map();
+
+    walkElements(root, (node) => {
+      if (node.id !== null) this.idIndex.set(node.id, node);
+      if (node.tag === 'text' || node.tag === 'button') node.value = textContent(node);
+      else node.value = '';
+
+      if (node.bind === null) return;
+
+      if (!this.state.has(node.bind)) {
+        this.state.define(node.bind, node.value);
+      } else if (this.state.typeOf(node.bind) !== 'string') {
+        const loc = node.attrLocations.bind ?? node.location;
+        throw new MosaicError(
+          ErrorCodes.UI_STATE_TYPE_MISMATCH,
+          `State '${node.bind}' is ${this.state.typeOf(node.bind)} and cannot be bound to <${node.tag}> (expects string)`,
+          {
+            file: loc.file ?? this.uiFile,
+            line: loc.line ?? null,
+            column: loc.column ?? null,
+            element: elementLabel(node),
+            attribute: 'bind',
+          },
+        );
+      }
+      node.value = this.state.get(node.bind);
+      const unsubscribe = this.state.subscribe(node.bind, (value) => this._onStateChange(node, value));
+      this._unsubscribers.push(unsubscribe);
+      if (!this.bindings.has(node.bind)) this.bindings.set(node.bind, []);
+      this.bindings.get(node.bind).push(node);
+    });
+  }
+
+  _clearBindings() {
+    for (const unsubscribe of this._unsubscribers) unsubscribe();
+    this._unsubscribers = [];
+  }
+
+  _validateHandlers(root, fileLabel) {
+    const missing = [];
+    walkElements(root, (node) => {
+      if (node.handler === null) return;
+      if (!this.engine.hasMethod(this.appClass, `${node.handler}()`, false)) {
+        const loc = node.attrLocations['on-click'] ?? node.location;
+        missing.push({ handler: node.handler, node, loc });
+      }
+    });
+    if (missing.length === 0) return;
+    const list = missing
+      .map((m) => `'${m.handler}' (${fileLabel}:${m.loc.line}:${m.loc.column})`)
+      .join(', ');
+    const first = missing[0];
+    throw new MosaicError(
+      ErrorCodes.UI_EVENT_HANDLER_NOT_FOUND,
+      `Event handler${missing.length > 1 ? 's' : ''} not defined in class ${this.appClass}: ${list}`,
+      {
+        file: fileLabel,
+        line: first.loc.line,
+        column: first.loc.column,
+        element: elementLabel(first.node),
+        attribute: 'on-click',
+        details: {
+          missing: missing.map((m) => ({
+            handler: m.handler,
+            line: m.loc.line,
+            column: m.loc.column,
+            element: elementLabel(m.node),
+          })),
+        },
+      },
+    );
+  }
+
+  _bindEvents(root) {
+    walkElements(root, (node) => {
+      if (node.handler !== null) this.events.register(node, 'click', node.handler);
+    });
+  }
+
+  _mountRenderer() {
+    if (!this.renderer) return;
+    try {
+      this.renderer.mount(this.tree, {
+        onEvent: (node, type) => { void this.dispatch(node, type); },
+        onInput: (node, value) => this.handleInput(node, value),
+        resolveAsset: (src) => this.loader.resolve(this.uiUrl, src),
+        appName: this.manifest?.name ?? '',
+        appVersion: this.manifest?.version ?? null,
+      });
+      this._mounted = true;
+    } catch (err) {
+      this._mounted = false;
+      throw new MosaicError(
+        ErrorCodes.RENDER_ERROR,
+        `Renderer failed to render <${this.tree?.tag ?? '?'}>: ${err?.message ?? err}`,
+        { cause: err, file: this.uiFile },
+      );
+    }
+  }
+
+  // --- state and input -------------------------------------------------------------
+
+  _onStateChange(node, value) {
+    if (node.value === value) return;
+    node.value = value;
+    this._renderUpdate(node, { value });
+  }
+
+  _renderUpdate(node, patch) {
+    if (!this._mounted || !this.renderer || typeof this.renderer.updateElement !== 'function') return;
+    try {
+      this.renderer.updateElement(node, patch);
+    } catch (err) {
+      this._report(new MosaicError(
+        ErrorCodes.RENDER_ERROR,
+        `Renderer failed to update <${node.tag}>: ${err?.message ?? err}`,
+        {
+          file: this.uiFile,
+          line: node.location?.line ?? null,
+          column: node.location?.column ?? null,
+          element: elementLabel(node),
+          cause: err,
+        },
+      ));
+    }
+  }
+
+  /** Called by the renderer when an <input> changes its text. */
+  handleInput(node, rawValue) {
+    const value = String(rawValue);
+    if (node.bind !== null) {
+      try {
+        this.state.set(node.bind, value);
+      } catch (err) {
+        this._report(asMosaicError(err, ErrorCodes.UI_STATE_TYPE_MISMATCH, `Input on ${elementLabel(node)} failed`, {
+          file: this.uiFile,
+          line: node.location?.line ?? null,
+          column: node.location?.column ?? null,
+          element: elementLabel(node),
+          attribute: 'bind',
+        }));
+      }
+      return;
+    }
+    if (node.value !== value) node.value = value;
+  }
+
+  // --- events ----------------------------------------------------------------------
+
+  /**
+   * Invokes the Wren handler bound to (node, type). Runtime errors are reported
+   * (logged and shown by the renderer) and never silently swallowed.
+   */
+  async dispatch(node, type = 'click') {
+    if (!this._started) {
+      this._report(new MosaicError(ErrorCodes.RUNTIME_NOT_STARTED, `Cannot dispatch '${type}': runtime is not started`, {
+        element: elementLabel(node),
+      }));
+      return false;
+    }
+    const binding = this.events.get(node, type);
+    if (!binding) {
+      const loc = node.location ?? {};
+      this._report(new MosaicError(ErrorCodes.UI_EVENT_HANDLER_NOT_FOUND, `No '${type}' event is registered on ${elementLabel(node)}`, {
+        file: loc.file ?? this.uiFile,
+        line: loc.line ?? null,
+        column: loc.column ?? null,
+        element: elementLabel(node),
+      }));
+      return false;
+    }
+    try {
+      this.engine.callApp(binding.handler, this.wrenFile);
+    } catch (err) {
+      const base = asMosaicError(err, ErrorCodes.WREN_RUNTIME_ERROR, `Event handler '${binding.handler}' failed`, {
+        file: this.wrenFile,
+      });
+      this._report(new MosaicError(base.code, base.message, {
+        file: base.file ?? this.wrenFile,
+        line: base.line,
+        column: base.column,
+        element: elementLabel(node),
+        attribute: 'on-click',
+        cause: base.cause ?? null,
+        related: base.related,
+        uiError: base.uiError,
+        details: base.details,
+      }));
+      return false;
+    }
+    if (this._pendingNavigate) {
+      const screen = this._pendingNavigate;
+      this._pendingNavigate = null;
+      try {
+        await this.navigate(screen);
+      } catch (err) {
+        const base = asMosaicError(err, ErrorCodes.UI_NAVIGATE_FAILED, `Navigation to screen '${screen}' failed`, {
+          file: this.uiFile,
+        });
+        this._report(new MosaicError(base.code, base.message, {
+          file: base.file ?? this.uiFile,
+          line: base.line,
+          column: base.column,
+          element: elementLabel(node),
+          attribute: 'on-click',
+          cause: base.cause ?? `UI.navigate('${screen}') failed`,
+          related: base.related,
+          uiError: base.uiError,
+          details: base.details,
+        }));
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // --- navigation (minimal Phase 3 subset) ------------------------------------------
+
+  _resolveScreen(screen) {
+    if (typeof screen !== 'string' || screen.length === 0) {
+      throw new MosaicError(ErrorCodes.UI_SCREEN_NOT_FOUND, 'UI.navigate: screen name must be a non-empty string', {
+        file: this.uiFile,
+      });
+    }
+    if (screen === 'main') return this.manifest.entry.ui;
+    if (this.manifest.screens && Object.prototype.hasOwnProperty.call(this.manifest.screens, screen)) {
+      return this.manifest.screens[screen];
+    }
+    const available = ['main', ...Object.keys(this.manifest.screens ?? {})].join(', ');
+    throw new MosaicError(
+      ErrorCodes.UI_SCREEN_NOT_FOUND,
+      `UI.navigate: unknown screen '${screen}' (available: ${available})`,
+      { file: this.uiFile },
+    );
+  }
+
+  async navigate(screen) {
+    const rel = this._resolveScreen(screen);
+    const url = this.loader.resolve(this.manifestUrl, rel);
+    const source = await this._loadText(url, ErrorCodes.UI_FILE_NOT_FOUND, `UI file not found: ${rel}`, { file: rel });
+    const root = parseUi(source, { file: rel });
+    validateUiTree(root, { file: rel });
+    this._validateHandlers(root, rel);
+
+    // Tear down the whole screen: DOM, DOM listeners, event bindings and state
+    // subscriptions. Navigation is a screen swap, not an incremental update.
+    if (this._mounted && this.renderer && typeof this.renderer.destroy === 'function') {
+      try {
+        this.renderer.destroy();
+      } catch (err) {
+        throw new MosaicError(ErrorCodes.RENDER_ERROR, `Renderer failed while removing the previous screen: ${err?.message ?? err}`, {
+          cause: err,
+          file: rel,
+        });
+      }
+    }
+    this._mounted = false;
+    this.events.clear();
+
+    this.uiFile = rel;
+    this.uiUrl = url;
+    this.currentScreen = screen;
+    this._installTree(root);
+    this._bindEvents(root);
+    this._mountRenderer();
+    this.logger.info(`Navigated to screen '${screen}' (${rel}): ${this.events.size} event handlers`);
+  }
+
+  // --- UI API host implementation (called from Wren through wasm) -------------------
+
+  _decodeUiValue(rawValue, kind) {
+    if (kind === 'string') return rawValue;
+    if (kind === 'number') {
+      const number = Number(rawValue);
+      if (!Number.isFinite(number)) {
+        throw new MosaicError(ErrorCodes.UI_STATE_TYPE_MISMATCH, `UI.set: invalid number value '${rawValue}'`);
+      }
+      return number;
+    }
+    if (kind === 'bool') return rawValue === 'true';
+    throw new MosaicError(ErrorCodes.UI_API_ERROR, `UI.set: unsupported value kind '${kind}'`);
+  }
+
+  _uiSet(id, rawValue, kind) {
+    const value = this._decodeUiValue(rawValue, kind);
+    const node = this.idIndex.get(id);
+    if (node) {
+      if (node.bind !== null) {
+        try {
+          this.state.set(node.bind, value);
+        } catch (err) {
+          if (err instanceof MosaicError) {
+            err.file = err.file ?? this.uiFile;
+            err.details = { ...err.details, element: elementLabel(node) };
+          }
+          throw err;
+        }
+        return;
+      }
+      if (!VALUE_BEARING.has(node.tag)) {
+        throw new MosaicError(
+          ErrorCodes.UI_ELEMENT_NOT_VALUE_BEARING,
+          `UI.set: element '${id}' (<${node.tag}>) does not hold a value`,
+          { file: this.uiFile, element: elementLabel(node) },
+        );
+      }
+      if (typeof value !== 'string') {
+        throw new MosaicError(
+          ErrorCodes.UI_STATE_TYPE_MISMATCH,
+          `UI.set: element '${id}' (<${node.tag}>) expects a string value, got ${typeof value}`,
+          { file: this.uiFile, element: elementLabel(node) },
+        );
+      }
+      if (node.value !== value) {
+        node.value = value;
+        this._renderUpdate(node, { value });
+      }
+      return;
+    }
+    if (this.state.has(id)) {
+      try {
+        this.state.set(id, value);
+      } catch (err) {
+        if (err instanceof MosaicError) err.file = err.file ?? this.uiFile;
+        throw err;
+      }
+      return;
+    }
+    throw new MosaicError(ErrorCodes.UI_ELEMENT_NOT_FOUND, `UI.set: no element or state named '${id}'`, {
+      file: this.uiFile,
+    });
+  }
+
+  _uiGet(id) {
+    const node = this.idIndex.get(id);
+    if (node) {
+      if (node.bind !== null) return String(this.state.get(node.bind));
+      if (!VALUE_BEARING.has(node.tag)) {
+        throw new MosaicError(
+          ErrorCodes.UI_ELEMENT_NOT_VALUE_BEARING,
+          `UI.get: element '${id}' (<${node.tag}>) does not hold a value`,
+          { file: this.uiFile, element: elementLabel(node) },
+        );
+      }
+      return String(node.value ?? '');
+    }
+    if (this.state.has(id)) return String(this.state.get(id));
+    throw new MosaicError(
+      ErrorCodes.UI_ELEMENT_NOT_FOUND,
+      `UI.get: no element or state named '${id}'`,
+      { file: this.uiFile },
+    );
+  }
+
+  _uiSetVisible(id, visible) {
+    const node = this.idIndex.get(id);
+    if (!node) {
+      throw new MosaicError(
+        ErrorCodes.UI_ELEMENT_NOT_FOUND,
+        `UI.${visible ? 'show' : 'hide'}: element '${id}' not found`,
+        { file: this.uiFile },
+      );
+    }
+    if (node.visible === visible) return;
+    node.visible = visible;
+    this._renderUpdate(node, { visible });
+  }
+
+  _uiNavigate(screen) {
+    // Validate now so an unknown screen surfaces as a Wren runtime error at the
+    // call site; the actual async screen load happens after the handler returns.
+    this._resolveScreen(screen);
+    this._pendingNavigate = screen;
+  }
+
+  _uiAlert(message) {
+    if (!this.renderer || typeof this.renderer.showAlert !== 'function') {
+      throw new MosaicError(ErrorCodes.RENDER_ERROR, 'UI.alert: the renderer does not implement showAlert(message)', {
+        file: this.uiFile,
+      });
+    }
+    try {
+      this.renderer.showAlert(message);
+    } catch (err) {
+      throw new MosaicError(ErrorCodes.RENDER_ERROR, `UI.alert failed: ${err?.message ?? err}`, {
+        file: this.uiFile,
+        cause: err,
+      });
+    }
+  }
+
+  _uiLog(message) {
+    this.logger.info(`[UI] ${message}`);
+  }
+
+  // --- error reporting and lifecycle -----------------------------------------------
+
+  _report(error) {
+    const mosaic = asMosaicError(error, ErrorCodes.WREN_RUNTIME_ERROR, 'Unknown runtime error');
+    this.errors.push(mosaic);
+    this.logger.error(mosaic.format());
+    if (this.renderer && typeof this.renderer.showError === 'function') {
+      try {
+        this.renderer.showError(mosaic);
+      } catch (err) {
+        this.logger.error(`Failed to display error in renderer: ${err?.message ?? err}`);
+      }
+    }
+    if (typeof this.onError === 'function') {
+      try {
+        this.onError(mosaic);
+      } catch (err) {
+        this.logger.error(`onError callback failed: ${err?.message ?? err}`);
+      }
+    }
+  }
+
+  /** Tears down DOM, events, subscriptions and the Wren VM. */
+  dispose() {
+    this._clearBindings();
+    this.events.clear();
+    if (this._mounted && this.renderer && typeof this.renderer.destroy === 'function') {
+      try { this.renderer.destroy(); } catch { /* teardown best effort */ }
+    }
+    this._mounted = false;
+    this._started = false;
+    if (this.engine && this.engine.started) this.engine.shutdown();
+  }
+}

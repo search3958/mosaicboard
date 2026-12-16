@@ -1,0 +1,54 @@
+// Browser bootstrap for the mosaicboard web runtime.
+// Loads manifest.json -> main.ui + main.wren, starts Wren (wasm) and mounts
+// the DOM renderer. Everything is served from the same origin; no CDN.
+
+import { Logger } from '../core/logger.js';
+import { createFetchLoader } from '../core/loader.js';
+import { WrenEngine } from '../core/wren-engine.js';
+import { MosaicRuntime } from '../core/runtime.js';
+import { WebRenderer } from '../renderer/web/web-renderer.js';
+
+const DEFAULT_APP = '../examples/counter/manifest.json';
+const params = new URLSearchParams(window.location.search);
+const appUrl = new URL(params.get('app') ?? DEFAULT_APP, window.location.href).href;
+const wasmUrl = new URL('../wren/dist/mosaicboard-wren.wasm', import.meta.url).href;
+
+const container = document.getElementById('app-root');
+const logger = new Logger({ level: 'info', scope: 'mosaicboard' });
+const loader = createFetchLoader();
+const renderer = new WebRenderer({ container });
+let engine = null;
+let runtime = null;
+
+function showFatal(error) {
+  const panel = document.createElement('div');
+  panel.className = 'mb-error-panel';
+  panel.setAttribute('role', 'alert');
+  const heading = document.createElement('div');
+  heading.className = 'mb-error-heading';
+  heading.textContent = 'mosaicboard error';
+  const item = document.createElement('pre');
+  item.className = 'mb-error-item';
+  item.textContent = error?.format ? error.format() : String(error?.stack ?? error);
+  panel.appendChild(heading);
+  panel.appendChild(item);
+  container.appendChild(panel);
+}
+
+async function main() {
+  try {
+    engine = await WrenEngine.load(wasmUrl, {
+      onOutput: (line) => logger.info(`System.print: ${line}`),
+    });
+    runtime = new MosaicRuntime({ loader, renderer, engine, logger });
+    await runtime.start(appUrl);
+    window.mosaicboard = { runtime, renderer, engine, logger, appUrl };
+  } catch (error) {
+    logger.error(error?.format ? error.format() : String(error?.stack ?? error));
+    if (renderer && typeof renderer.showError === 'function') renderer.showError(error);
+    else showFatal(error);
+    window.mosaicboard = { runtime, renderer, engine, logger, appUrl, fatalError: error };
+  }
+}
+
+main();

@@ -1,0 +1,20 @@
+<window title="Showcase">
+    <column padding="8" spacing="10">
+        <row>
+            <image src="assets/logo.png" width="48" height="48"/>
+            <text size="18">mosaicboard showcase</text>
+        </row>
+        <text id="message" bind="message">Ready</text>
+        <row>
+            <button id="toggle" on-click="toggleDetails">Toggle details</button>
+            <button id="notify" on-click="notify">Alert</button>
+            <button id="openSettings" on-click="openSettings">Settings</button>
+        </row>
+        <column id="details" spacing="4">
+            <text>This column is shown or hidden with UI.show / UI.hide.</text>
+            <text bind="visits">0</text>
+            <input id="note" bind="note" placeholder="Type a note"/>
+        </column>
+        <space width="10" height="10"/>
+    </column>
+</window>

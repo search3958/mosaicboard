@@ -1,0 +1,5 @@
+<window title="Broken markup">
+    <column>
+        <text>This closing tag is wrong</row>
+    </column>
+</window>

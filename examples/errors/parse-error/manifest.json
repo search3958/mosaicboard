@@ -1,0 +1,4 @@
+{
+  "name": "Parse error demo",
+  "entry": { "ui": "app/main.ui", "wren": "app/main.wren" }
+}

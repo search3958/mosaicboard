@@ -1,0 +1,6 @@
+<window title="Runtime error">
+    <column>
+        <text id="status" bind="status">Ready</text>
+        <button id="explode" on-click="explode">Trigger runtime error</button>
+    </column>
+</window>

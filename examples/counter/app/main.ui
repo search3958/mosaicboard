@@ -1,0 +1,14 @@
+<window title="Counter">
+    <column padding="4" spacing="8">
+        <text id="count" bind="count" size="20">0</text>
+
+        <row>
+            <button id="plus" on-click="increment">+</button>
+            <button id="minus" on-click="decrement">-</button>
+        </row>
+
+        <input id="username" bind="username" placeholder="Name"/>
+        <text id="greeting" bind="greeting">Hello!</text>
+        <button id="greet" on-click="greet">Greet</button>
+    </column>
+</window>
