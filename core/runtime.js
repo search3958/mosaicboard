@@ -6,13 +6,21 @@
 import { MosaicError, ErrorCodes, asMosaicError } from './errors.js';
 import { Logger, isLogLevel } from './logger.js';
 import { parseUi } from './parser.js';
-import { validateUiTree, walkElements, textContent, elementLabel } from './validator.js';
+import {
+  validateUiTree,
+  walkElements,
+  textContent,
+  elementLabel,
+  BIND_TYPES,
+  VALUE_BEARING,
+} from './validator.js';
 import { StateStore } from './state.js';
 import { EventManager } from './events.js';
 import { UI_PRELUDE } from './wren-engine.js';
+import { createFetchHttpClient } from './http.js';
 
-const VALUE_BEARING = new Set(['text', 'input', 'button']);
 const MANIFEST_FIELDS = new Set(['name', 'version', 'description', 'entry', 'runtime', 'screens']);
+const MAX_EMBED_DEPTH = 5;
 
 /**
  * Validates manifest.json. It only carries app metadata, entry points and
@@ -74,6 +82,10 @@ export function validateManifest(manifest, { file = 'manifest.json' } = {}) {
   return manifest;
 }
 
+function eventAttribute(type) {
+  return type === 'click' ? 'on-click' : `on-${type}`;
+}
+
 export class MosaicRuntime {
   /**
    * @param {object} options
@@ -82,8 +94,9 @@ export class MosaicRuntime {
    * @param {import('./wren-engine.js').WrenEngine} options.engine
    * @param {Logger} [options.logger]
    * @param {(error: MosaicError) => void} [options.onError]
+   * @param {{get: (url: string) => Promise<string>}} [options.httpClient]
    */
-  constructor({ loader, renderer, engine, logger = null, onError = null }) {
+  constructor({ loader, renderer, engine, logger = null, onError = null, httpClient = null }) {
     if (!loader) throw new TypeError('MosaicRuntime requires a loader');
     if (!engine) throw new TypeError('MosaicRuntime requires a WrenEngine');
     this.loader = loader;
@@ -91,10 +104,12 @@ export class MosaicRuntime {
     this.engine = engine;
     this.logger = logger ?? new Logger({ scope: 'mosaicboard' });
     this.onError = onError;
+    this.httpClient = httpClient ?? createFetchHttpClient();
 
     this.state = new StateStore();
     this.events = new EventManager();
     this.errors = [];
+    this.history = [];
 
     this.manifest = null;
     this.manifestUrl = null;
@@ -112,7 +127,7 @@ export class MosaicRuntime {
     this._unsubscribers = [];
     this._mounted = false;
     this._started = false;
-    this._pendingNavigate = null;
+    this._pendingAction = null;
 
     this._uiApi = {
       set: (id, value, kind) => this._uiSet(id, value, kind),
@@ -122,6 +137,9 @@ export class MosaicRuntime {
       navigate: (screen) => this._uiNavigate(screen),
       alert: (message) => this._uiAlert(message),
       log: (message) => this._uiLog(message),
+      back: () => this._uiBack(),
+      canBack: () => this._uiCanBack(),
+      http: (url, onSuccess, onError) => this._uiHttp(url, onSuccess, onError),
     };
   }
 
@@ -132,6 +150,8 @@ export class MosaicRuntime {
   /** Loads manifest.json and boots the application. Throws MosaicError on failure. */
   async start(manifestUrl) {
     this.manifestUrl = manifestUrl;
+    this.history = [];
+    this._pendingAction = null;
     const manifestText = await this._loadText(
       manifestUrl,
       ErrorCodes.MANIFEST_NOT_FOUND,
@@ -156,6 +176,7 @@ export class MosaicRuntime {
     this.wrenFile = manifest.entry.wren;
     this.uiUrl = this.loader.resolve(manifestUrl, this.uiFile);
     this.wrenUrl = this.loader.resolve(manifestUrl, this.wrenFile);
+    this.currentScreen = 'main';
 
     const [uiSource, wrenSource] = await Promise.all([
       this._loadText(this.uiUrl, ErrorCodes.UI_FILE_NOT_FOUND, `UI file not found: ${this.uiFile}`, { file: this.uiFile }),
@@ -177,6 +198,8 @@ export class MosaicRuntime {
   async _boot(uiSource, wrenSource) {
     const root = parseUi(uiSource, { file: this.uiFile });
     validateUiTree(root, { file: this.uiFile });
+    await this._loadEmbeds(root, ['main']);
+    this._validateRuntimeTree(root, this.uiFile);
 
     // Install the tree and state bindings first so UI API calls made from the
     // App constructor already see elements and state.
@@ -216,14 +239,93 @@ export class MosaicRuntime {
       `Loaded app "${this.manifest.name}": ${elementCount} elements, ${this.events.size} event handlers, ${this.state.keys().length} state keys (${this.uiFile}, ${this.wrenFile})`,
     );
 
-    if (this._pendingNavigate) {
-      const screen = this._pendingNavigate;
-      this._pendingNavigate = null;
-      await this.navigate(screen);
+    if (this._pendingAction) {
+      const action = this._pendingAction;
+      this._pendingAction = null;
+      await this._runAction(action);
     }
   }
 
   // --- tree, state bindings and events ---------------------------------------------
+
+  _initialValue(node) {
+    switch (node.tag) {
+      case 'text':
+      case 'button':
+      case 'badge':
+      case 'chip':
+      case 'textarea':
+        return textContent(node);
+      case 'input':
+        return '';
+      case 'checkbox':
+      case 'switch':
+        return node.attrs.checked === 'true';
+      case 'radio-group': {
+        const radios = (node.children ?? []).filter((c) => c.type === 'element' && c.tag === 'radio');
+        const checked = radios.find((r) => r.attrs.checked === 'true');
+        return checked ? checked.attrs.value : (radios[0]?.attrs.value ?? '');
+      }
+      case 'select': {
+        const options = (node.children ?? []).filter((c) => c.type === 'element' && c.tag === 'option');
+        const selected = options.find((o) => o.attrs.selected === 'true');
+        return selected ? selected.attrs.value : (options[0]?.attrs.value ?? '');
+      }
+      case 'slider': {
+        if (node.attrs.value !== undefined) return Number(node.attrs.value);
+        return node.attrs.min !== undefined ? Number(node.attrs.min) : 0;
+      }
+      case 'progress':
+        return node.attrs.value !== undefined ? Number(node.attrs.value) : 0;
+      default:
+        return '';
+    }
+  }
+
+  /**
+   * Checks runtime-level constraints across the whole tree (including
+   * embedded screens): globally unique ids and bind types compatible with
+   * existing state. Runs before any teardown so a failure keeps the old screen.
+   */
+  _validateRuntimeTree(root, fileLabel) {
+    const seen = new Map();
+    walkElements(root, (node) => {
+      if (node.id !== null) {
+        if (seen.has(node.id)) {
+          const loc = node.attrLocations?.id ?? node.location ?? {};
+          const prev = seen.get(node.id);
+          throw new MosaicError(
+            ErrorCodes.UI_DUPLICATE_ID,
+            `Duplicate id '${node.id}': already used by <${prev.tag}>${prev.location?.file && prev.location.file !== (loc.file ?? fileLabel) ? ` in ${prev.location.file}` : ''} at line ${prev.location?.line ?? '?'}, column ${prev.location?.column ?? '?'}`,
+            {
+              file: loc.file ?? fileLabel,
+              line: loc.line ?? null,
+              column: loc.column ?? null,
+              element: elementLabel(node),
+              attribute: 'id',
+            },
+          );
+        }
+        seen.set(node.id, node);
+      }
+      if (node.bind === null) return;
+      const expected = BIND_TYPES[node.tag] ?? 'string';
+      if (this.state.has(node.bind) && this.state.typeOf(node.bind) !== expected) {
+        const loc = node.attrLocations?.bind ?? node.location ?? {};
+        throw new MosaicError(
+          ErrorCodes.UI_STATE_TYPE_MISMATCH,
+          `State '${node.bind}' is ${this.state.typeOf(node.bind)} and cannot be bound to <${node.tag}> (expects ${expected})`,
+          {
+            file: loc.file ?? fileLabel,
+            line: loc.line ?? null,
+            column: loc.column ?? null,
+            element: elementLabel(node),
+            attribute: 'bind',
+          },
+        );
+      }
+    });
+  }
 
   _installTree(root) {
     this._clearBindings();
@@ -233,18 +335,18 @@ export class MosaicRuntime {
 
     walkElements(root, (node) => {
       if (node.id !== null) this.idIndex.set(node.id, node);
-      if (node.tag === 'text' || node.tag === 'button') node.value = textContent(node);
-      else node.value = '';
+      node.value = this._initialValue(node);
 
       if (node.bind === null) return;
 
+      const expectedType = BIND_TYPES[node.tag] ?? 'string';
       if (!this.state.has(node.bind)) {
         this.state.define(node.bind, node.value);
-      } else if (this.state.typeOf(node.bind) !== 'string') {
+      } else if (this.state.typeOf(node.bind) !== expectedType) {
         const loc = node.attrLocations.bind ?? node.location;
         throw new MosaicError(
           ErrorCodes.UI_STATE_TYPE_MISMATCH,
-          `State '${node.bind}' is ${this.state.typeOf(node.bind)} and cannot be bound to <${node.tag}> (expects string)`,
+          `State '${node.bind}' is ${this.state.typeOf(node.bind)} and cannot be bound to <${node.tag}> (expects ${expectedType})`,
           {
             file: loc.file ?? this.uiFile,
             line: loc.line ?? null,
@@ -270,32 +372,39 @@ export class MosaicRuntime {
   _validateHandlers(root, fileLabel) {
     const missing = [];
     walkElements(root, (node) => {
-      if (node.handler === null) return;
-      if (!this.engine.hasMethod(this.appClass, `${node.handler}()`, false)) {
-        const loc = node.attrLocations['on-click'] ?? node.location;
-        missing.push({ handler: node.handler, node, loc });
+      const candidates = [
+        ['on-click', node.handler],
+        ['on-change', node.changeHandler],
+      ];
+      for (const [attr, handler] of candidates) {
+        if (!handler) continue;
+        if (!this.engine.hasMethod(this.appClass, `${handler}()`, false)) {
+          const loc = node.attrLocations?.[attr] ?? node.location;
+          missing.push({ handler, node, loc, attr, file: loc.file ?? fileLabel });
+        }
       }
     });
     if (missing.length === 0) return;
     const list = missing
-      .map((m) => `'${m.handler}' (${fileLabel}:${m.loc.line}:${m.loc.column})`)
+      .map((m) => `'${m.handler}' (${m.file}:${m.loc.line}:${m.loc.column})`)
       .join(', ');
     const first = missing[0];
     throw new MosaicError(
       ErrorCodes.UI_EVENT_HANDLER_NOT_FOUND,
       `Event handler${missing.length > 1 ? 's' : ''} not defined in class ${this.appClass}: ${list}`,
       {
-        file: fileLabel,
+        file: first.file,
         line: first.loc.line,
         column: first.loc.column,
         element: elementLabel(first.node),
-        attribute: 'on-click',
+        attribute: first.attr,
         details: {
           missing: missing.map((m) => ({
             handler: m.handler,
             line: m.loc.line,
             column: m.loc.column,
             element: elementLabel(m.node),
+            attribute: m.attr,
           })),
         },
       },
@@ -305,6 +414,7 @@ export class MosaicRuntime {
   _bindEvents(root) {
     walkElements(root, (node) => {
       if (node.handler !== null) this.events.register(node, 'click', node.handler);
+      if (node.changeHandler !== null) this.events.register(node, 'change', node.changeHandler);
     });
   }
 
@@ -314,6 +424,7 @@ export class MosaicRuntime {
       this.renderer.mount(this.tree, {
         onEvent: (node, type) => { void this.dispatch(node, type); },
         onInput: (node, value) => this.handleInput(node, value),
+        onChange: (node, value) => { void this.handleChange(node, value); },
         resolveAsset: (src) => this.loader.resolve(this.uiUrl, src),
         appName: this.manifest?.name ?? '',
         appVersion: this.manifest?.version ?? null,
@@ -332,7 +443,7 @@ export class MosaicRuntime {
   // --- state and input -------------------------------------------------------------
 
   _onStateChange(node, value) {
-    if (node.value === value) return;
+    if (Object.is(node.value, value)) return;
     node.value = value;
     this._renderUpdate(node, { value });
   }
@@ -356,9 +467,24 @@ export class MosaicRuntime {
     }
   }
 
-  /** Called by the renderer when an <input> changes its text. */
-  handleInput(node, rawValue) {
-    const value = String(rawValue);
+  _coerceControlValue(node, rawValue) {
+    switch (node.tag) {
+      case 'checkbox':
+      case 'switch':
+        if (typeof rawValue === 'boolean') return rawValue;
+        return rawValue === 'true' || rawValue === 1 || rawValue === '1';
+      case 'slider':
+      case 'progress': {
+        const number = typeof rawValue === 'number' ? rawValue : Number(rawValue);
+        return Number.isFinite(number) ? number : (typeof node.value === 'number' ? node.value : 0);
+      }
+      default:
+        return String(rawValue);
+    }
+  }
+
+  _syncInput(node, rawValue) {
+    const value = this._coerceControlValue(node, rawValue);
     if (node.bind !== null) {
       try {
         this.state.set(node.bind, value);
@@ -370,13 +496,45 @@ export class MosaicRuntime {
           element: elementLabel(node),
           attribute: 'bind',
         }));
+        return false;
       }
-      return;
+      return true;
     }
-    if (node.value !== value) node.value = value;
+    if (!Object.is(node.value, value)) node.value = value;
+    return true;
+  }
+
+  /** Called by the renderer when an input-like control changes its value. */
+  handleInput(node, rawValue) {
+    return this._syncInput(node, rawValue);
+  }
+
+  /** Syncs the value and invokes the element's on-change handler, if any. */
+  async handleChange(node, rawValue) {
+    if (!this._syncInput(node, rawValue)) return false;
+    if (node.changeHandler === null) return true;
+    return this.dispatch(node, 'change');
   }
 
   // --- events ----------------------------------------------------------------------
+
+  _reportActionFailure(err, action, node) {
+    const base = asMosaicError(err, ErrorCodes.UI_NAVIGATE_FAILED, `Navigation failed`, {
+      file: this.uiFile,
+    });
+    const label = action.type === 'back' ? 'UI.back()' : `UI.navigate('${action.screen}')`;
+    this._report(new MosaicError(base.code, base.message, {
+      file: base.file ?? this.uiFile,
+      line: base.line,
+      column: base.column,
+      element: elementLabel(node),
+      attribute: node.changeHandler !== null && action.fromEventType === 'change' ? 'on-change' : 'on-click',
+      cause: base.cause ?? `${label} failed`,
+      related: base.related,
+      uiError: base.uiError,
+      details: base.details,
+    }));
+  }
 
   /**
    * Invokes the Wren handler bound to (node, type). Runtime errors are reported
@@ -411,7 +569,7 @@ export class MosaicRuntime {
         line: base.line,
         column: base.column,
         element: elementLabel(node),
-        attribute: 'on-click',
+        attribute: eventAttribute(type),
         cause: base.cause ?? null,
         related: base.related,
         uiError: base.uiError,
@@ -419,37 +577,25 @@ export class MosaicRuntime {
       }));
       return false;
     }
-    if (this._pendingNavigate) {
-      const screen = this._pendingNavigate;
-      this._pendingNavigate = null;
+    if (this._pendingAction) {
+      const action = this._pendingAction;
+      action.fromEventType = type;
+      this._pendingAction = null;
       try {
-        await this.navigate(screen);
+        await this._runAction(action);
       } catch (err) {
-        const base = asMosaicError(err, ErrorCodes.UI_NAVIGATE_FAILED, `Navigation to screen '${screen}' failed`, {
-          file: this.uiFile,
-        });
-        this._report(new MosaicError(base.code, base.message, {
-          file: base.file ?? this.uiFile,
-          line: base.line,
-          column: base.column,
-          element: elementLabel(node),
-          attribute: 'on-click',
-          cause: base.cause ?? `UI.navigate('${screen}') failed`,
-          related: base.related,
-          uiError: base.uiError,
-          details: base.details,
-        }));
+        this._reportActionFailure(err, action, node);
         return false;
       }
     }
     return true;
   }
 
-  // --- navigation (minimal Phase 3 subset) ------------------------------------------
+  // --- navigation and history -------------------------------------------------------
 
-  _resolveScreen(screen) {
+  _resolveScreen(screen, apiLabel = 'UI.navigate') {
     if (typeof screen !== 'string' || screen.length === 0) {
-      throw new MosaicError(ErrorCodes.UI_SCREEN_NOT_FOUND, 'UI.navigate: screen name must be a non-empty string', {
+      throw new MosaicError(ErrorCodes.UI_SCREEN_NOT_FOUND, `${apiLabel}: screen name must be a non-empty string`, {
         file: this.uiFile,
       });
     }
@@ -460,19 +606,95 @@ export class MosaicRuntime {
     const available = ['main', ...Object.keys(this.manifest.screens ?? {})].join(', ');
     throw new MosaicError(
       ErrorCodes.UI_SCREEN_NOT_FOUND,
-      `UI.navigate: unknown screen '${screen}' (available: ${available})`,
+      `${apiLabel}: unknown screen '${screen}' (available: ${available})`,
       { file: this.uiFile },
     );
   }
 
-  async navigate(screen) {
+  /**
+   * Loads embedded screens recursively and attaches their trees as children of
+   * each <embed> node. Cycle and depth checks guard against runaway nesting.
+   */
+  async _loadEmbeds(root, stack) {
+    const embeds = [];
+    walkElements(root, (node) => {
+      if (node.tag === 'embed' && !(node.children && node.children.length > 0)) embeds.push(node);
+    });
+    for (const node of embeds) {
+      const screen = node.attrs.screen;
+      const loc = node.attrLocations?.screen ?? node.location ?? {};
+      if (stack.includes(screen)) {
+        throw new MosaicError(
+          ErrorCodes.UI_EMBED_CYCLE,
+          `Embed cycle detected: ${[...stack, screen].join(' -> ')}`,
+          {
+            file: loc.file ?? this.uiFile,
+            line: loc.line ?? null,
+            column: loc.column ?? null,
+            element: elementLabel(node),
+            attribute: 'screen',
+          },
+        );
+      }
+      if (stack.length > MAX_EMBED_DEPTH) {
+        throw new MosaicError(
+          ErrorCodes.UI_EMBED_DEPTH,
+          `Embed nesting is too deep (maximum ${MAX_EMBED_DEPTH} levels): ${[...stack, screen].join(' -> ')}`,
+          {
+            file: loc.file ?? this.uiFile,
+            line: loc.line ?? null,
+            column: loc.column ?? null,
+            element: elementLabel(node),
+            attribute: 'screen',
+          },
+        );
+      }
+      let rel;
+      try {
+        rel = this._resolveScreen(screen, 'UI.embed');
+      } catch (err) {
+        if (err instanceof MosaicError && !err.element) {
+          err.element = elementLabel(node);
+          err.attribute = 'screen';
+          err.file = err.file ?? loc.file ?? this.uiFile;
+          if (err.line == null) err.line = loc.line ?? null;
+          if (err.column == null) err.column = loc.column ?? null;
+        }
+        throw err;
+      }
+      const url = this.loader.resolve(this.manifestUrl, rel);
+      const source = await this._loadText(url, ErrorCodes.UI_FILE_NOT_FOUND, `UI file not found: ${rel}`, { file: rel });
+      let embeddedRoot;
+      try {
+        embeddedRoot = parseUi(source, { file: rel });
+        validateUiTree(embeddedRoot, { file: rel });
+      } catch (err) {
+        if (err instanceof MosaicError) {
+          err.element = err.element ?? elementLabel(node);
+          err.details = { ...err.details, embeddedScreen: screen, embeddedFile: rel };
+        }
+        throw err;
+      }
+      await this._loadEmbeds(embeddedRoot, [...stack, screen]);
+      node.embeddedScreen = screen;
+      node.embeddedFile = rel;
+      node.children = [embeddedRoot];
+    }
+  }
+
+  async _loadScreen(screen, stack = [screen]) {
     const rel = this._resolveScreen(screen);
     const url = this.loader.resolve(this.manifestUrl, rel);
     const source = await this._loadText(url, ErrorCodes.UI_FILE_NOT_FOUND, `UI file not found: ${rel}`, { file: rel });
     const root = parseUi(source, { file: rel });
     validateUiTree(root, { file: rel });
+    await this._loadEmbeds(root, stack);
+    this._validateRuntimeTree(root, rel);
     this._validateHandlers(root, rel);
+    return { rel, url, root };
+  }
 
+  _swapScreen(screen, { rel, url, root }) {
     // Tear down the whole screen: DOM, DOM listeners, event bindings and state
     // subscriptions. Navigation is a screen swap, not an incremental update.
     if (this._mounted && this.renderer && typeof this.renderer.destroy === 'function') {
@@ -495,6 +717,29 @@ export class MosaicRuntime {
     this._bindEvents(root);
     this._mountRenderer();
     this.logger.info(`Navigated to screen '${screen}' (${rel}): ${this.events.size} event handlers`);
+  }
+
+  async navigate(screen) {
+    const loaded = await this._loadScreen(screen);
+    if (screen !== this.currentScreen) this.history.push(this.currentScreen);
+    this._swapScreen(screen, loaded);
+  }
+
+  async back() {
+    if (this.history.length === 0) {
+      throw new MosaicError(ErrorCodes.UI_HISTORY_EMPTY, 'UI.back: no previous screen in history', {
+        file: this.uiFile,
+      });
+    }
+    const target = this.history[this.history.length - 1];
+    const loaded = await this._loadScreen(target);
+    this.history.pop();
+    this._swapScreen(target, loaded);
+  }
+
+  async _runAction(action) {
+    if (action.type === 'navigate') await this.navigate(action.screen);
+    else if (action.type === 'back') await this.back();
   }
 
   // --- UI API host implementation (called from Wren through wasm) -------------------
@@ -535,14 +780,15 @@ export class MosaicRuntime {
           { file: this.uiFile, element: elementLabel(node) },
         );
       }
-      if (typeof value !== 'string') {
+      const expected = BIND_TYPES[node.tag] ?? 'string';
+      if (typeof value !== expected) {
         throw new MosaicError(
           ErrorCodes.UI_STATE_TYPE_MISMATCH,
-          `UI.set: element '${id}' (<${node.tag}>) expects a string value, got ${typeof value}`,
+          `UI.set: element '${id}' (<${node.tag}>) expects a ${expected} value, got ${typeof value}`,
           { file: this.uiFile, element: elementLabel(node) },
         );
       }
-      if (node.value !== value) {
+      if (!Object.is(node.value, value)) {
         node.value = value;
         this._renderUpdate(node, { value });
       }
@@ -601,7 +847,116 @@ export class MosaicRuntime {
     // Validate now so an unknown screen surfaces as a Wren runtime error at the
     // call site; the actual async screen load happens after the handler returns.
     this._resolveScreen(screen);
-    this._pendingNavigate = screen;
+    this._pendingAction = { type: 'navigate', screen };
+  }
+
+  _uiBack() {
+    if (this.history.length === 0) {
+      throw new MosaicError(ErrorCodes.UI_HISTORY_EMPTY, 'UI.back: no previous screen in history', {
+        file: this.uiFile,
+      });
+    }
+    this._pendingAction = { type: 'back' };
+  }
+
+  _uiCanBack() {
+    return this.history.length > 0;
+  }
+
+  _resolveHttpUrl(url) {
+    if (typeof url !== 'string' || url.trim().length === 0) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, 'HTTP.get: url must be a non-empty string', {
+        file: this.wrenFile,
+      });
+    }
+    const trimmed = url.trim();
+    if (/^https?:\/\//i.test(trimmed)) return trimmed;
+    if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(trimmed)) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `HTTP.get: unsupported URL scheme in '${trimmed}' (only http and https are allowed)`, {
+        file: this.wrenFile,
+      });
+    }
+    return this.loader.resolve(this.manifestUrl, trimmed);
+  }
+
+  _checkCallbackHandler(name, role) {
+    if (typeof name !== 'string' || name.length === 0) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `HTTP.get: ${role} callback name must be a non-empty string`, {
+        file: this.wrenFile,
+      });
+    }
+    // Runs inside a Wren foreign call: use the stack-safe hasAppMethod check.
+    const exists = typeof this.engine.hasAppMethod === 'function'
+      ? this.engine.hasAppMethod(`${name}(_)`)
+      : this.engine.hasMethod(this.appClass, `${name}(_)`, false);
+    if (!exists) {
+      throw new MosaicError(
+        ErrorCodes.UI_EVENT_HANDLER_NOT_FOUND,
+        `HTTP.get: ${role} callback '${name}' is not defined in class ${this.appClass}`,
+        { file: this.wrenFile },
+      );
+    }
+  }
+
+  _uiHttp(url, onSuccess, onError) {
+    const resolved = this._resolveHttpUrl(url);
+    this._checkCallbackHandler(onSuccess, 'success');
+    const hasErrorHandler = typeof onError === 'string' && onError.length > 0;
+    if (hasErrorHandler) this._checkCallbackHandler(onError, 'error');
+
+    let pending;
+    try {
+      pending = Promise.resolve(this.httpClient.get(resolved));
+    } catch (err) {
+      pending = Promise.reject(err);
+    }
+    pending.then(
+      (body) => this._deliverHttp(onSuccess, body === undefined || body === null ? '' : String(body), resolved),
+      (err) => {
+        if (!this._started) return;
+        const reason = err?.message ? err.message : String(err);
+        if (hasErrorHandler) {
+          return this._deliverHttp(onError, reason, resolved, true);
+        }
+        this._report(new MosaicError(ErrorCodes.HTTP_ERROR, `HTTP.get failed for ${resolved}: ${reason}`, {
+          file: this.wrenFile,
+        }));
+      },
+    ).catch((err) => {
+      this.logger.error(`HTTP callback handling failed: ${err?.message ?? err}`);
+    });
+  }
+
+  async _deliverHttp(handler, payload, url, isError = false) {
+    if (!this._started) return;
+    try {
+      this.engine.callAppWithString(handler, payload, this.wrenFile);
+    } catch (err) {
+      const base = asMosaicError(err, ErrorCodes.WREN_RUNTIME_ERROR, `HTTP callback '${handler}' failed`, {
+        file: this.wrenFile,
+      });
+      this._report(new MosaicError(base.code, base.message, {
+        file: base.file ?? this.wrenFile,
+        line: base.line,
+        column: base.column,
+        cause: base.cause ?? `${isError ? 'HTTP error' : 'HTTP response'} callback '${handler}' for ${url} failed`,
+        related: base.related,
+        uiError: base.uiError,
+        details: base.details,
+      }));
+      return;
+    }
+    if (this._pendingAction) {
+      const action = this._pendingAction;
+      this._pendingAction = null;
+      try {
+        await this._runAction(action);
+      } catch (err) {
+        this._report(asMosaicError(err, ErrorCodes.UI_NAVIGATE_FAILED, `Navigation failed after HTTP callback '${handler}'`, {
+          file: this.uiFile,
+        }));
+      }
+    }
   }
 
   _uiAlert(message) {
@@ -655,6 +1010,7 @@ export class MosaicRuntime {
     }
     this._mounted = false;
     this._started = false;
+    this._pendingAction = null;
     if (this.engine && this.engine.started) this.engine.shutdown();
   }
 }

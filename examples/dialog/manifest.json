@@ -1,0 +1,12 @@
+{
+  "name": "Alert Dialog",
+  "version": "1.0.0",
+  "description": "In-app modal dialog for UI.alert (not window.alert)",
+  "entry": {
+    "ui": "app/main.ui",
+    "wren": "app/main.wren"
+  },
+  "runtime": {
+    "logLevel": "info"
+  }
+}

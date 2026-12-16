@@ -1,0 +1,12 @@
+<window title="Embedded widget">
+  <column padding="12" spacing="8">
+    <text size="13">This window is embedded with &lt;embed screen="widget"/&gt;.</text>
+    <row spacing="8">
+      <text>Widget count:</text>
+      <text id="widgetCount" bind="widgetCount">0</text>
+      <button id="widgetInc" on-click="incrementWidget">+1</button>
+    </row>
+    <input id="widgetNote" bind="note" placeholder="Shared note (widget)"/>
+    <text bind="note">-</text>
+  </column>
+</window>

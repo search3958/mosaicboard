@@ -1,0 +1,12 @@
+<window title="Settings">
+  <column padding="16" spacing="12">
+    <text size="22">Settings</text>
+    <input id="settingsNote" bind="note" placeholder="Shared note (settings)"/>
+    <text bind="note">-</text>
+    <row spacing="8">
+      <button id="backFromSettings" on-click="goBack">Back (UI.back)</button>
+      <button id="homeFromSettings" on-click="goHome">Home (navigate)</button>
+    </row>
+    <text bind="historyText">Can go back: false</text>
+  </column>
+</window>

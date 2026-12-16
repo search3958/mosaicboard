@@ -10,7 +10,8 @@ import { WebRenderer } from '../renderer/web/web-renderer.js';
 
 const DEFAULT_APP = '../examples/counter/manifest.json';
 const params = new URLSearchParams(window.location.search);
-const appUrl = new URL(params.get('app') ?? DEFAULT_APP, window.location.href).href;
+const appParam = params.get('app') ?? DEFAULT_APP;
+const appUrl = new URL(appParam, window.location.href).href;
 const wasmUrl = new URL('../wren/dist/mosaicboard-wren.wasm', import.meta.url).href;
 
 const container = document.getElementById('app-root');
@@ -19,6 +20,31 @@ const loader = createFetchLoader();
 const renderer = new WebRenderer({ container });
 let engine = null;
 let runtime = null;
+
+function setupLauncher() {
+  const toggle = document.querySelector('.launcher-toggle');
+  const menu = document.querySelector('.demo-links');
+  if (!toggle || !menu) return;
+  const close = () => {
+    menu.hidden = true;
+    toggle.setAttribute('aria-expanded', 'false');
+  };
+  toggle.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const open = menu.hidden;
+    menu.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+  });
+  document.addEventListener('click', (event) => {
+    if (!menu.hidden && !event.target.closest('.launcher')) close();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !menu.hidden) close();
+  });
+  for (const link of menu.querySelectorAll('a')) {
+    if (link.getAttribute('href') === `?app=${appParam}`) link.setAttribute('aria-current', 'page');
+  }
+}
 
 function showFatal(error) {
   const panel = document.createElement('div');
@@ -34,6 +60,8 @@ function showFatal(error) {
   panel.appendChild(item);
   container.appendChild(panel);
 }
+
+setupLauncher();
 
 async function main() {
   try {

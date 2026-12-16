@@ -1,24 +1,73 @@
-// Validates the UI tree against the Phase 1 component and attribute set.
+// Validates the UI tree against the component and attribute set.
 // Unknown components/attributes are hard errors: the language stays small on
 // purpose and unhandled markup must never be silently ignored.
 
 import { MosaicError, ErrorCodes } from './errors.js';
 
 export const COMPONENTS = Object.freeze({
+  // Layout -------------------------------------------------------------------
   window: { kind: 'container', rootOnly: true, allowsText: false, attrs: ['title'] },
   column: { kind: 'container', allowsText: false, attrs: ['id', 'width', 'height', 'padding', 'spacing'] },
   row: { kind: 'container', allowsText: false, attrs: ['id', 'width', 'height', 'padding', 'spacing'] },
-  text: { kind: 'leaf', allowsText: true, attrs: ['id', 'bind', 'size', 'width', 'height'] },
-  button: { kind: 'leaf', allowsText: true, attrs: ['id', 'on-click', 'size', 'width', 'height'] },
-  input: { kind: 'leaf', allowsText: false, attrs: ['id', 'bind', 'placeholder', 'size', 'width', 'height'] },
-  image: { kind: 'leaf', allowsText: false, required: ['src'], attrs: ['id', 'src', 'width', 'height'] },
+  scroll: { kind: 'container', allowsText: false, attrs: ['id', 'width', 'height', 'padding', 'spacing'] },
+  frame: { kind: 'container', allowsText: false, attrs: ['id', 'width', 'height', 'padding'] },
+  card: { kind: 'container', allowsText: false, attrs: ['id', 'width', 'height', 'padding', 'spacing'] },
+  grid: { kind: 'container', allowsText: false, attrs: ['id', 'width', 'height', 'padding', 'spacing', 'columns'] },
+  divider: { kind: 'leaf', allowsText: false, attrs: ['id', 'width', 'height'] },
+  embed: { kind: 'leaf', allowsText: false, required: ['screen'], attrs: ['id', 'screen', 'width', 'height'] },
   space: { kind: 'leaf', allowsText: false, attrs: ['id', 'width', 'height'] },
+
+  // Display ------------------------------------------------------------------
+  text: { kind: 'leaf', allowsText: true, attrs: ['id', 'bind', 'size', 'width', 'height'] },
+  badge: { kind: 'leaf', allowsText: true, attrs: ['id', 'bind', 'size', 'width', 'height'] },
+  image: { kind: 'leaf', allowsText: false, required: ['src'], attrs: ['id', 'src', 'width', 'height'] },
+
+  // Actions / inputs ---------------------------------------------------------
+  button: { kind: 'leaf', allowsText: true, attrs: ['id', 'on-click', 'size', 'width', 'height'] },
+  chip: { kind: 'leaf', allowsText: true, attrs: ['id', 'on-click', 'size', 'width', 'height'] },
+  input: { kind: 'leaf', allowsText: false, attrs: ['id', 'bind', 'placeholder', 'size', 'width', 'height', 'on-change'] },
+  textarea: { kind: 'leaf', allowsText: true, attrs: ['id', 'bind', 'placeholder', 'rows', 'size', 'width', 'height', 'on-change'] },
+  checkbox: { kind: 'leaf', allowsText: true, attrs: ['id', 'bind', 'checked', 'size', 'width', 'height', 'on-change'] },
+  switch: { kind: 'leaf', allowsText: true, attrs: ['id', 'bind', 'checked', 'size', 'width', 'height', 'on-change'] },
+  'radio-group': { kind: 'container', allowsText: false, childrenOnly: ['radio'], attrs: ['id', 'bind', 'width', 'height', 'padding', 'spacing', 'on-change'] },
+  radio: { kind: 'leaf', allowsText: true, required: ['value'], attrs: ['value', 'checked', 'size'] },
+  slider: { kind: 'leaf', allowsText: false, attrs: ['id', 'bind', 'value', 'min', 'max', 'step', 'width', 'height', 'on-change'] },
+  select: { kind: 'container', allowsText: false, childrenOnly: ['option'], attrs: ['id', 'bind', 'size', 'width', 'height', 'on-change'] },
+  option: { kind: 'leaf', allowsText: true, required: ['value'], attrs: ['value', 'selected'] },
+
+  // Feedback -----------------------------------------------------------------
+  progress: { kind: 'leaf', allowsText: false, attrs: ['id', 'bind', 'value', 'max', 'indeterminate', 'width', 'height'] },
 });
+
+/** Expected state type for components that support `bind`. */
+export const BIND_TYPES = Object.freeze({
+  text: 'string',
+  badge: 'string',
+  input: 'string',
+  textarea: 'string',
+  'radio-group': 'string',
+  select: 'string',
+  checkbox: 'boolean',
+  switch: 'boolean',
+  slider: 'number',
+  progress: 'number',
+});
+
+/** Components whose value can be read/written via UI.get / UI.set. */
+export const VALUE_BEARING = new Set([
+  'text', 'badge', 'button', 'chip', 'input', 'textarea', 'checkbox', 'switch',
+  'radio-group', 'select', 'slider', 'progress',
+]);
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 const HANDLER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const DIMENSION = /^\d+(\.\d+)?$/;
+const NUMBER = /^-?\d+(\.\d+)?$/;
+const POSITIVE_INTEGER = /^[1-9]\d*$/;
+const BOOLEAN = /^(true|false)$/;
 const DIMENSION_ATTRS = new Set(['width', 'height', 'padding', 'spacing', 'size']);
+const NUMERIC_ATTRS = new Set(['min', 'max', 'value', 'step']);
+const BOOLEAN_ATTRS = new Set(['checked', 'selected', 'indeterminate']);
 
 export function elementLabel(node) {
   let label = `<${node.tag}`;
@@ -26,6 +75,8 @@ export function elementLabel(node) {
     label += ` id="${node.attrs.id}"`;
   } else if (node.attrs && node.attrs['on-click']) {
     label += ` on-click="${node.attrs['on-click']}"`;
+  } else if (node.attrs && node.attrs['on-change']) {
+    label += ` on-change="${node.attrs['on-change']}"`;
   }
   return `${label}>`;
 }
@@ -50,9 +101,13 @@ function attrError(code, message, node, attrName, base) {
   });
 }
 
+function invalidAttr(node, attrName, message) {
+  return attrError(ErrorCodes.UI_INVALID_ATTRIBUTE_VALUE, message, node, attrName);
+}
+
 /**
  * Validates a parsed UI tree and annotates nodes with runtime-friendly fields:
- * uid, id, bind, handler, visible, value.
+ * uid, id, bind, handler, changeHandler, visible, value, kind.
  *
  * @param {object} root parsed UI tree (root must be <window>)
  * @param {{file?: string}} [options]
@@ -78,7 +133,7 @@ export function validateUiTree(root, { file = '<ui>' } = {}) {
   const seenIds = new Map();
   let counter = 0;
 
-  function visit(node, depth) {
+  function visit(node, depth, parentTag) {
     if (node.uid === undefined) node.uid = `e${++counter}`;
     const schema = COMPONENTS[node.tag];
     if (!schema) {
@@ -107,6 +162,32 @@ export function validateUiTree(root, { file = '<ui>' } = {}) {
       );
     }
 
+    // Parent rules for child-only components (radio / option).
+    if (node.tag === 'radio' && parentTag !== 'radio-group') {
+      throw new MosaicError(
+        ErrorCodes.UI_INVALID_CHILD,
+        `Component <radio> can only be used inside <radio-group>`,
+        {
+          file: node.location.file,
+          line: node.location.line,
+          column: node.location.column,
+          element: elementLabel(node),
+        },
+      );
+    }
+    if (node.tag === 'option' && parentTag !== 'select') {
+      throw new MosaicError(
+        ErrorCodes.UI_INVALID_CHILD,
+        `Component <option> can only be used inside <select>`,
+        {
+          file: node.location.file,
+          line: node.location.line,
+          column: node.location.column,
+          element: elementLabel(node),
+        },
+      );
+    }
+
     // Attributes ---------------------------------------------------------------
     for (const [name, value] of Object.entries(node.attrs)) {
       if (!schema.attrs.includes(name)) {
@@ -119,42 +200,80 @@ export function validateUiTree(root, { file = '<ui>' } = {}) {
       }
       if (name === 'id' || name === 'bind') {
         if (!IDENTIFIER.test(value)) {
-          throw attrError(
-            ErrorCodes.UI_INVALID_ATTRIBUTE_VALUE,
-            `Attribute '${name}' on <${node.tag}> must be an identifier (letters, digits, '_' or '-'), got "${value}"`,
+          throw invalidAttr(
             node,
             name,
+            `Attribute '${name}' on <${node.tag}> must be an identifier (letters, digits, '_' or '-'), got "${value}"`,
           );
         }
-      } else if (name === 'on-click') {
+      } else if (name === 'on-click' || name === 'on-change') {
         if (!HANDLER_NAME.test(value)) {
-          throw attrError(
-            ErrorCodes.UI_INVALID_ATTRIBUTE_VALUE,
-            `Attribute 'on-click' on <${node.tag}> must be a Wren method name, got "${value}"`,
+          throw invalidAttr(
             node,
-            'on-click',
+            name,
+            `Attribute '${name}' on <${node.tag}> must be a Wren method name, got "${value}"`,
           );
         }
       } else if (DIMENSION_ATTRS.has(name)) {
         if (!DIMENSION.test(value)) {
-          throw attrError(
-            ErrorCodes.UI_INVALID_ATTRIBUTE_VALUE,
-            `Attribute '${name}' on <${node.tag}> must be a non-negative number, got "${value}"`,
+          throw invalidAttr(
             node,
             name,
+            `Attribute '${name}' on <${node.tag}> must be a non-negative number, got "${value}"`,
           );
         }
-      } else if (name === 'src') {
-        if (value.trim().length === 0) {
-          throw attrError(
-            ErrorCodes.UI_INVALID_ATTRIBUTE_VALUE,
-            `Attribute 'src' on <image> must not be empty`,
+      } else if (NUMERIC_ATTRS.has(name) && (node.tag === 'slider' || node.tag === 'progress')) {
+        if (!NUMBER.test(value)) {
+          throw invalidAttr(
             node,
-            'src',
+            name,
+            `Attribute '${name}' on <${node.tag}> must be a number, got "${value}"`,
+          );
+        }
+      } else if (name === 'columns' || name === 'rows') {
+        if (!POSITIVE_INTEGER.test(value)) {
+          throw invalidAttr(
+            node,
+            name,
+            `Attribute '${name}' on <${node.tag}> must be a positive integer, got "${value}"`,
+          );
+        }
+      } else if (BOOLEAN_ATTRS.has(name)) {
+        if (!BOOLEAN.test(value)) {
+          throw invalidAttr(
+            node,
+            name,
+            `Attribute '${name}' on <${node.tag}> must be "true" or "false", got "${value}"`,
+          );
+        }
+      } else if (name === 'src' || name === 'screen') {
+        if (value.trim().length === 0) {
+          throw invalidAttr(
+            node,
+            name,
+            `Attribute '${name}' on <${node.tag}> must not be empty`,
           );
         }
       }
     }
+
+    // Cross-attribute rules.
+    if (node.tag === 'slider') {
+      const min = node.attrs.min !== undefined ? Number(node.attrs.min) : 0;
+      const max = node.attrs.max !== undefined ? Number(node.attrs.max) : 100;
+      if (min >= max) {
+        throw invalidAttr(node, node.attrs.max !== undefined ? 'max' : 'min', `Attribute 'max' on <slider> must be greater than 'min' (${min})`);
+      }
+      if (node.attrs.step !== undefined && Number(node.attrs.step) <= 0) {
+        throw invalidAttr(node, 'step', `Attribute 'step' on <slider> must be greater than 0`);
+      }
+    }
+    if (node.tag === 'progress') {
+      if (node.attrs.max !== undefined && Number(node.attrs.max) <= 0) {
+        throw invalidAttr(node, 'max', `Attribute 'max' on <progress> must be greater than 0`);
+      }
+    }
+
     for (const required of schema.required ?? []) {
       if (!Object.prototype.hasOwnProperty.call(node.attrs, required)) {
         throw attrError(
@@ -196,7 +315,35 @@ export function validateUiTree(root, { file = '<ui>' } = {}) {
             },
           );
         }
-        visit(child, depth + 1);
+        if (schema.childrenOnly && !schema.childrenOnly.includes(child.tag)) {
+          throw new MosaicError(
+            ErrorCodes.UI_INVALID_CHILD,
+            `Component <${node.tag}> only accepts ${schema.childrenOnly.map((t) => `<${t}>`).join(' / ')} children, found <${child.tag}>`,
+            {
+              file: childLoc.file,
+              line: childLoc.line,
+              column: childLoc.column,
+              element: elementLabel(node),
+            },
+          );
+        }
+        visit(child, depth + 1, node.tag);
+      }
+    }
+
+    if (schema.childrenOnly) {
+      const elementChildren = node.children.filter((c) => c.type === 'element');
+      if (elementChildren.length === 0) {
+        throw new MosaicError(
+          ErrorCodes.UI_INVALID_CHILD,
+          `Component <${node.tag}> requires at least one ${schema.childrenOnly.map((t) => `<${t}>`).join(' / ')} child`,
+          {
+            file: node.location.file,
+            line: node.location.line,
+            column: node.location.column,
+            element: elementLabel(node),
+          },
+        );
       }
     }
 
@@ -205,6 +352,7 @@ export function validateUiTree(root, { file = '<ui>' } = {}) {
     node.id = node.attrs.id ?? null;
     node.bind = node.attrs.bind ?? null;
     node.handler = node.attrs['on-click'] ?? null;
+    node.changeHandler = node.attrs['on-change'] ?? null;
     node.visible = true;
     node.value = '';
     node.kind = schema.kind;
@@ -230,7 +378,7 @@ export function validateUiTree(root, { file = '<ui>' } = {}) {
     }
   }
 
-  visit(root, 0);
+  visit(root, 0, null);
   return root;
 }
 

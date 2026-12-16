@@ -8,17 +8,22 @@
 </head>
 <body>
   <header class="page-header">
-    <div class="page-brand">
-      <h1>mosaicboard</h1>
-      <p>Web runtime — UI markup + Wren (WebAssembly)</p>
+    <div class="launcher">
+      <button type="button" class="launcher-toggle" aria-haspopup="true" aria-expanded="false">Examples ▾</button>
+      <nav class="demo-links" aria-label="Sample applications" hidden>
+        <div class="demo-heading">Examples</div>
+        <a href="?app=../examples/counter/manifest.json">Counter</a>
+        <a href="?app=../examples/components/manifest.json">Components</a>
+        <a href="?app=../examples/navigation/manifest.json">Navigation &amp; embed</a>
+        <a href="?app=../examples/dialog/manifest.json">Alert dialog</a>
+        <a href="?app=../examples/http-time/manifest.json">HTTP time</a>
+        <a href="?app=../examples/showcase/manifest.json">Showcase</a>
+        <div class="demo-heading">Error demos</div>
+        <a href="?app=../examples/errors/parse-error/manifest.json">Parse error</a>
+        <a href="?app=../examples/errors/undefined-handler/manifest.json">Undefined handler</a>
+        <a href="?app=../examples/errors/runtime-error/manifest.json">Runtime error</a>
+      </nav>
     </div>
-    <nav class="demo-links" aria-label="Sample applications">
-      <a href="?app=../examples/counter/manifest.json">Counter</a>
-      <a href="?app=../examples/showcase/manifest.json">Showcase</a>
-      <a href="?app=../examples/errors/parse-error/manifest.json">Parse error</a>
-      <a href="?app=../examples/errors/undefined-handler/manifest.json">Undefined handler</a>
-      <a href="?app=../examples/errors/runtime-error/manifest.json">Runtime error</a>
-    </nav>
   </header>
   <main id="app-root" class="app-root"></main>
   <script type="module" src="./app.js"></script>

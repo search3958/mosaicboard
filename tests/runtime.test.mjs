@@ -335,7 +335,7 @@ test('missing UI file and missing Wren file are reported separately', async () =
 
 test('unknown component and unknown attribute are rejected before any Wren runs', async () => {
   const unknownComponent = createMemoryRuntime(memoryFiles(
-    '<window>\n  <slider/>\n</window>',
+    '<window>\n  <video/>\n</window>',
     SIMPLE_APP_WREN,
   ));
   await assert.rejects(unknownComponent.runtime.start('/mem/manifest.json'), (err) => {
@@ -343,7 +343,7 @@ test('unknown component and unknown attribute are rejected before any Wren runs'
     assert.equal(fields.code, ErrorCodes.UI_UNKNOWN_COMPONENT);
     assert.equal(fields.file, 'app/main.ui');
     assert.equal(fields.line, 2);
-    assert.equal(fields.element, '<slider>');
+    assert.equal(fields.element, '<video>');
     return true;
   });
   assert.equal(unknownComponent.engine.hasInstance(), false);

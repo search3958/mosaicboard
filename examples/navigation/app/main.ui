@@ -1,0 +1,29 @@
+<window title="Navigation">
+  <column padding="16" spacing="12">
+    <text size="22">Home</text>
+    <text id="status" bind="status" size="13">Ready</text>
+
+    <card padding="16" spacing="8">
+      <text size="16">Shared state across screens and embed</text>
+      <input id="mainNote" bind="note" placeholder="Shared note (main)"/>
+      <text bind="note">-</text>
+    </card>
+
+    <card padding="16" spacing="8">
+      <text size="16">Embedded window</text>
+      <embed id="widgetEmbed" screen="widget"/>
+    </card>
+
+    <row spacing="8">
+      <text>Widget count (mirrored):</text>
+      <text id="mainWidgetCount" bind="widgetCount">0</text>
+    </row>
+
+    <row spacing="8">
+      <button id="openDetails" on-click="openDetails">Open details</button>
+      <button id="openSettings" on-click="openSettings">Open settings</button>
+      <button id="refreshHistory" on-click="refreshHistory">Check history</button>
+    </row>
+    <text id="historyText" bind="historyText">Can go back: false</text>
+  </column>
+</window>

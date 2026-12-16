@@ -1,0 +1,102 @@
+<window title="Components">
+  <scroll padding="16" spacing="12">
+    <text size="22">mosaicboard components</text>
+    <text id="status" bind="status" size="13">Ready</text>
+
+    <card padding="16" spacing="8">
+      <text size="16">Text, buttons, chip, badge, divider</text>
+      <text id="greeting" bind="greeting">Hello</text>
+      <row spacing="8">
+        <button id="sayHello" on-click="sayHello">Say hello</button>
+        <button id="toggleExtra" on-click="toggleExtra">Show / hide extra</button>
+        <chip id="chip" on-click="chipClicked">Clickable chip</chip>
+        <badge id="badge" bind="badge">new</badge>
+      </row>
+      <column id="extra" spacing="4">
+        <text>This panel is shown and hidden with UI.show / UI.hide.</text>
+      </column>
+      <divider/>
+      <text size="13">Card + divider + chip + badge.</text>
+    </card>
+
+    <card padding="16" spacing="8">
+      <text size="16">Inputs</text>
+      <input id="name" bind="name" placeholder="Your name" on-change="nameCommitted"/>
+      <textarea id="bio" bind="bio" placeholder="Multi-line notes" rows="3" on-change="bioCommitted"/>
+      <text id="nameEcho" bind="nameEcho">Name: (empty)</text>
+      <text id="bioEcho" bind="bioEcho">Bio: (empty)</text>
+    </card>
+
+    <card padding="16" spacing="8">
+      <text size="16">Selection</text>
+      <checkbox id="agree" bind="agree" on-change="agreeChanged">Agree to terms</checkbox>
+      <switch id="notifySwitch" bind="notify" on-change="notifyChanged">Notifications</switch>
+      <text id="selectionSummary" bind="selectionSummary">Selection: agree=false, notify=false</text>
+      <text>Size (radio-group)</text>
+      <radio-group id="size" bind="size" on-change="sizeChanged">
+        <radio value="S" checked="true">Small</radio>
+        <radio value="M">Medium</radio>
+        <radio value="L">Large</radio>
+      </radio-group>
+      <text>Fruit (select / option)</text>
+      <select id="fruit" bind="fruit" on-change="fruitChanged">
+        <option value="apple" selected="true">Apple</option>
+        <option value="banana">Banana</option>
+        <option value="cherry">Cherry</option>
+      </select>
+      <text id="fruitEcho" bind="fruitEcho">Fruit: apple</text>
+    </card>
+
+    <card padding="16" spacing="8">
+      <text size="16">Slider and progress</text>
+      <slider id="volume" bind="volume" min="0" max="100" step="1" value="30" on-change="volumeChanged"/>
+      <text id="volumeText" bind="volumeText">Volume: 30</text>
+      <progress id="upload" bind="progress" max="100" value="0"/>
+      <row spacing="8">
+        <button id="advanceProgress" on-click="advanceProgress">Advance progress</button>
+        <progress id="spinner" indeterminate="true"/>
+        <text>Working…</text>
+      </row>
+    </card>
+
+    <card padding="16" spacing="8">
+      <text size="16">Grid layout</text>
+      <grid id="gridDemo" columns="3" spacing="8">
+        <chip id="cell1" on-click="gridOne">Cell 1</chip>
+        <chip id="cell2" on-click="gridTwo">Cell 2</chip>
+        <chip id="cell3" on-click="gridThree">Cell 3</chip>
+        <chip id="cell4" on-click="gridFour">Cell 4</chip>
+        <chip id="cell5" on-click="gridFive">Cell 5</chip>
+        <chip id="cell6" on-click="gridSix">Cell 6</chip>
+      </grid>
+    </card>
+
+    <card padding="16" spacing="8">
+      <text size="16">Frame layout (overlapping children)</text>
+      <frame id="frameDemo" width="240" height="56">
+        <card padding="12">
+          <text>Base layer (card)</text>
+        </card>
+        <badge>overlay</badge>
+      </frame>
+    </card>
+
+    <card padding="16" spacing="8">
+      <text size="16">Scroll container</text>
+      <scroll id="scrollDemo" width="280" height="120" padding="8" spacing="6">
+        <text>Scroll item 1</text>
+        <text>Scroll item 2</text>
+        <text>Scroll item 3</text>
+        <text>Scroll item 4</text>
+        <text>Scroll item 5</text>
+        <text>Scroll item 6</text>
+        <text>Scroll item 7</text>
+        <text>Scroll item 8</text>
+        <text>Scroll item 9</text>
+        <text>Scroll item 10</text>
+      </scroll>
+    </card>
+
+    <space width="8" height="8"/>
+  </scroll>
+</window>

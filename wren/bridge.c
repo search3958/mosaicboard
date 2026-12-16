@@ -24,6 +24,10 @@ MB_IMPORT2("mb_host_ui") extern int mb_host_ui(int op, const char* a, int a_len,
                                                const char* b, int b_len,
                                                const char* kind, int kind_len,
                                                char* out, int out_cap);
+MB_IMPORT2("mb_host_http") extern int mb_host_http(const char* url, int url_len,
+                                                   const char* ok, int ok_len,
+                                                   const char* err, int err_len,
+                                                   char* out, int out_cap);
 
 #define MB_OUT_CAP 32768
 static char out_buf[MB_OUT_CAP];
@@ -193,20 +197,79 @@ static void ui_navigate(WrenVM* wren) { ui_get_string(wren, 4, "navigate", 0); }
 static void ui_alert(WrenVM* wren) { ui_get_string(wren, 5, "alert", 0); }
 static void ui_log(WrenVM* wren) { ui_get_string(wren, 6, "log", 0); }
 
+static void ui_back(WrenVM* wren)
+{
+  out_buf[0] = '\0';
+  int r = mb_host_ui(7, "", 0, "", 0, "", 0, out_buf, MB_OUT_CAP);
+  finish_ui_call(wren, r, 0);
+}
+
+static void ui_can_back(WrenVM* wren)
+{
+  out_buf[0] = '\0';
+  int r = mb_host_ui(8, "", 0, "", 0, "", 0, out_buf, MB_OUT_CAP);
+  if (r < 0)
+  {
+    finish_ui_call(wren, r, 0);
+    return;
+  }
+  wrenSetSlotBool(wren, 0, out_buf[0] == 't');
+}
+
+// HTTP.get_(url, onSuccess, onError) — starts an asynchronous request and returns
+// immediately; the host invokes the App callbacks when it completes.
+static void http_get_foreign(WrenVM* wren)
+{
+  const char* url = NULL;
+  int url_len = require_string(wren, 1, "HTTP.get", &url);
+  if (url_len < 0) return;
+  const char* ok = NULL;
+  int ok_len = require_string(wren, 2, "HTTP.get", &ok);
+  if (ok_len < 0) return;
+
+  const char* err = "";
+  int err_len = 0;
+  WrenType err_type = wrenGetSlotType(wren, 3);
+  if (err_type == WREN_TYPE_STRING)
+  {
+    err = wrenGetSlotBytes(wren, 3, &err_len);
+  }
+  else if (err_type != WREN_TYPE_NULL)
+  {
+    abort_usage(wren, "HTTP.get", "a string or null for the error callback", "another type");
+    return;
+  }
+
+  out_buf[0] = '\0';
+  int r = mb_host_http(url, url_len, ok, ok_len, err, err_len, out_buf, MB_OUT_CAP);
+  finish_ui_call(wren, r, 0);
+}
+
 static WrenForeignMethodFn bindForeignMethod(WrenVM* wren, const char* module,
                                              const char* class_name, bool is_static,
                                              const char* signature)
 {
   (void)wren;
   if (strcmp(module, "main") != 0) return NULL;
-  if (strcmp(class_name, "UI") != 0 || !is_static) return NULL;
-  if (strcmp(signature, "set(_,_)") == 0) return ui_set;
-  if (strcmp(signature, "get(_)") == 0) return ui_get;
-  if (strcmp(signature, "show(_)") == 0) return ui_show;
-  if (strcmp(signature, "hide(_)") == 0) return ui_hide;
-  if (strcmp(signature, "navigate(_)") == 0) return ui_navigate;
-  if (strcmp(signature, "alert(_)") == 0) return ui_alert;
-  if (strcmp(signature, "log(_)") == 0) return ui_log;
+  if (!is_static) return NULL;
+  if (strcmp(class_name, "UI") == 0)
+  {
+    if (strcmp(signature, "set(_,_)") == 0) return ui_set;
+    if (strcmp(signature, "get(_)") == 0) return ui_get;
+    if (strcmp(signature, "show(_)") == 0) return ui_show;
+    if (strcmp(signature, "hide(_)") == 0) return ui_hide;
+    if (strcmp(signature, "navigate(_)") == 0) return ui_navigate;
+    if (strcmp(signature, "alert(_)") == 0) return ui_alert;
+    if (strcmp(signature, "log(_)") == 0) return ui_log;
+    if (strcmp(signature, "back()") == 0) return ui_back;
+    if (strcmp(signature, "canBack()") == 0) return ui_can_back;
+    return NULL;
+  }
+  if (strcmp(class_name, "HTTP") == 0)
+  {
+    if (strcmp(signature, "get_(_,_,_)") == 0) return http_get_foreign;
+    return NULL;
+  }
   return NULL;
 }
 
@@ -312,6 +375,22 @@ MB_EXPORT int mb_wren_has_instance(void)
   return app_instance != NULL ? 1 : 0;
 }
 
+// Checks whether the App instance's class implements `signature` (e.g. "onTime()").
+// Unlike mb_wren_has_method this never touches the VM API stack, so it is safe
+// to call from a host import while Wren is executing (e.g. inside HTTP.get).
+MB_EXPORT int mb_wren_has_app_method(const char* signature, int signature_len)
+{
+  if (vm == NULL) return -10;
+  if (app_instance == NULL) return 0;
+  if (signature == NULL || signature_len <= 0 || signature_len >= 160) return -11;
+  Value value = app_instance->value;
+  if (!IS_OBJ(value)) return 0;
+  ObjClass* klass = wrenGetClass(vm, value);
+  int symbol = wrenSymbolTableFind(&vm->methodNames, signature, (size_t)signature_len);
+  if (symbol < 0 || symbol >= klass->methods.count) return 0;
+  return klass->methods.data[symbol].type != METHOD_NONE ? 1 : 0;
+}
+
 // Returns 1 when `class_name` (or its metaclass when is_static) has a method
 // matching the Wren signature, e.g. "increment()" or "new()".
 MB_EXPORT int mb_wren_has_method(const char* class_name, int class_len,
@@ -376,6 +455,56 @@ MB_EXPORT int mb_wren_call(const char* method, int method_len)
 
   wrenEnsureSlots(vm, 1);
   wrenSetSlotHandle(vm, 0, app_instance);
+  WrenInterpretResult result = wrenCall(vm, handle);
+  if (!cached) wrenReleaseHandle(vm, handle);
+  return (int)result;
+}
+
+// Calls a one-argument method on the App instance with a string argument.
+// Used for asynchronous HTTP completion callbacks.
+MB_EXPORT int mb_wren_call_string(const char* method, int method_len,
+                                  const char* arg, int arg_len)
+{
+  if (vm == NULL) return -10;
+  if (app_instance == NULL) return -11;
+  if (method == NULL || method_len <= 0 || method_len >= 150) return -12;
+  if (arg == NULL) { arg = ""; arg_len = 0; }
+  if (arg_len < 0) return -12;
+
+  char signature[160];
+  memcpy(signature, method, (size_t)method_len);
+  signature[method_len] = '(';
+  signature[method_len + 1] = '_';
+  signature[method_len + 2] = ')';
+  signature[method_len + 3] = '\0';
+
+  WrenHandle* handle = NULL;
+  bool cached = false;
+  for (int i = 0; i < handle_cache_count; i++)
+  {
+    if (strcmp(handle_cache[i].signature, signature) == 0)
+    {
+      handle = handle_cache[i].handle;
+      cached = true;
+      break;
+    }
+  }
+  if (handle == NULL)
+  {
+    handle = wrenMakeCallHandle(vm, signature);
+    if (handle == NULL) return -13;
+    if (handle_cache_count < MB_HANDLE_CACHE)
+    {
+      strcpy(handle_cache[handle_cache_count].signature, signature);
+      handle_cache[handle_cache_count].handle = handle;
+      handle_cache_count++;
+      cached = true;
+    }
+  }
+
+  wrenEnsureSlots(vm, 2);
+  wrenSetSlotHandle(vm, 0, app_instance);
+  wrenSetSlotBytes(vm, 1, arg, (size_t)arg_len);
   WrenInterpretResult result = wrenCall(vm, handle);
   if (!cached) wrenReleaseHandle(vm, handle);
   return (int)result;

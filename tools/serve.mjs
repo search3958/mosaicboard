@@ -25,6 +25,42 @@ const MIME = {
   '.md': 'text/markdown; charset=utf-8',
 };
 
+function formatLocalIso(date, timeZone) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+  }).formatToParts(date);
+  const map = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  const hour = map.hour === '24' ? '00' : map.hour;
+  return `${map.year}-${map.month}-${map.day}T${hour}:${map.minute}:${map.second}`;
+}
+
+// Local stand-in for the public time API used by the HTTP time example and E2E checks.
+function handleTimeApi(url, res) {
+  const timeZone = url.searchParams.get('timeZone') || 'Asia/Tokyo';
+  let body;
+  try {
+    const now = new Date();
+    body = JSON.stringify({
+      timeZone,
+      dateTime: formatLocalIso(now, timeZone),
+      dayOfWeek: new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'long' }).format(now),
+      source: 'local-test-server',
+    });
+  } catch (err) {
+    res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ error: `Invalid time zone: ${timeZone}` }));
+    return;
+  }
+  res.writeHead(200, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Access-Control-Allow-Origin': '*',
+  });
+  res.end(body);
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -33,6 +69,10 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/api/time' && req.method === 'GET') {
+      handleTimeApi(url, res);
+      return;
+    }
     let pathname;
     try {
       pathname = decodeURIComponent(url.pathname);

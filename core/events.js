@@ -1,18 +1,27 @@
 // Event binding table. Each (element, event type) pair can be bound once;
 // bindings are removed when the element goes away or the screen changes so
 // DOM listeners and handler references cannot accumulate.
+//
+// Bindings are keyed by the element node object itself (not by a string uid)
+// so stale references from a replaced screen can never collide with newly
+// parsed screens that restart their uid counter.
 
 import { MosaicError, ErrorCodes } from './errors.js';
 import { elementLabel } from './validator.js';
 
 export class EventManager {
   constructor() {
-    /** @type {Map<string, {node: object, type: string, handler: string, file: string|null, line: number|null, column: number|null}>} */
-    this.bindings = new Map();
+    /** @type {Map<object, Map<string, object>>} */
+    this.byNode = new Map();
+    this.count = 0;
   }
 
   static keyFor(node, type) {
     return `${node.uid}:${type}`;
+  }
+
+  static attributeFor(type) {
+    return type === 'click' ? 'on-click' : `on-${type}`;
   }
 
   register(node, type, handler) {
@@ -26,9 +35,13 @@ export class EventManager {
         element: elementLabel(node),
       });
     }
-    const key = EventManager.keyFor(node, type);
-    if (this.bindings.has(key)) {
-      const existing = this.bindings.get(key);
+    let table = this.byNode.get(node);
+    if (!table) {
+      table = new Map();
+      this.byNode.set(node, table);
+    }
+    if (table.has(type)) {
+      const existing = table.get(type);
       throw new MosaicError(
         ErrorCodes.UI_EVENT_DUPLICATE,
         `Event '${type}' is already registered on ${elementLabel(node)} (handler '${existing.handler}')`,
@@ -37,11 +50,11 @@ export class EventManager {
           line: node.location?.line ?? null,
           column: node.location?.column ?? null,
           element: elementLabel(node),
-          attribute: type === 'click' ? 'on-click' : type,
+          attribute: EventManager.attributeFor(type),
         },
       );
     }
-    const loc = node.attrLocations?.['on-click'] ?? node.location;
+    const loc = node.attrLocations?.[EventManager.attributeFor(type)] ?? node.location;
     const binding = {
       node,
       type,
@@ -50,43 +63,52 @@ export class EventManager {
       line: loc?.line ?? null,
       column: loc?.column ?? null,
     };
-    this.bindings.set(key, binding);
+    table.set(type, binding);
+    this.count += 1;
     return binding;
   }
 
   get(node, type) {
-    return this.bindings.get(EventManager.keyFor(node, type)) ?? null;
+    return this.byNode.get(node)?.get(type) ?? null;
   }
 
   has(node, type) {
-    return this.bindings.has(EventManager.keyFor(node, type));
+    return Boolean(this.byNode.get(node)?.has(type));
   }
 
   remove(node, type) {
-    return this.bindings.delete(EventManager.keyFor(node, type));
+    const table = this.byNode.get(node);
+    if (!table) return false;
+    const removed = table.delete(type);
+    if (removed) this.count -= 1;
+    if (table.size === 0) this.byNode.delete(node);
+    return removed;
   }
 
   /** Unregisters every event bound on this element (called when it is removed). */
   removeElement(node) {
-    let removed = 0;
-    for (const [key, binding] of this.bindings) {
-      if (binding.node === node) {
-        this.bindings.delete(key);
-        removed += 1;
-      }
-    }
+    const table = this.byNode.get(node);
+    if (!table) return 0;
+    const removed = table.size;
+    this.count -= removed;
+    this.byNode.delete(node);
     return removed;
   }
 
   clear() {
-    this.bindings.clear();
+    this.byNode.clear();
+    this.count = 0;
   }
 
   entries() {
-    return [...this.bindings.values()];
+    const out = [];
+    for (const table of this.byNode.values()) {
+      for (const binding of table.values()) out.push(binding);
+    }
+    return out;
   }
 
   get size() {
-    return this.bindings.size;
+    return this.count;
   }
 }

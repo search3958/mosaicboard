@@ -1,0 +1,12 @@
+{
+  "name": "HTTP Time",
+  "version": "1.0.0",
+  "description": "Asynchronous HTTP.get from Wren using a local mock time API and a public time API",
+  "entry": {
+    "ui": "app/main.ui",
+    "wren": "app/main.wren"
+  },
+  "runtime": {
+    "logLevel": "info"
+  }
+}

@@ -8,7 +8,8 @@ Only the VM sources under `src/vm` and `include/wren.h` are vendored, unmodified
 
 - creates the `WrenVM` with `wrenInitConfiguration` (custom allocator = libc realloc/free),
 - forwards `System.print` output and compile/runtime/stack-trace errors to the host,
-- binds the `UI` foreign static methods (`set`, `get`, `show`, `hide`, `navigate`, `alert`, `log`),
+- binds the `UI` foreign static methods (`set`, `get`, `show`, `hide`, `navigate`, `alert`, `log`, `back`, `canBack`),
+- binds the `HTTP` foreign static method `get_(url, onSuccess, onError)` used by the Wren `HTTP.get` wrapper,
 - exposes `mb_wren_*` functions for the JavaScript engine (`core/wren-engine.js`).
 
 ## Build
@@ -48,11 +49,14 @@ Exports (`spectest`-free):
 | `mb_wren_has_instance` | 1/0 |
 | `mb_wren_has_method(class, len, sig, len, is_static)` | 1/0 (uses Wren method table internals) |
 | `mb_wren_call(method, len)` | calls zero-arg method on the instance |
+| `mb_wren_call_string(method, len, arg, len)` | calls a one-argument method on the instance with a string argument (HTTP callbacks) |
+| `mb_wren_has_app_method(sig, len)` | 1/0; checks a method on the instantiated App class without touching the VM API stack (safe inside host imports) |
 | `mb_wren_shutdown` | release handles and free the VM |
 
 Imports:
 
 - `env.mb_host_output(ptr, len)` — write callback (`System.print`).
 - `env.mb_host_error(type, modulePtr, moduleLen, line, msgPtr, msgLen)` — compile/runtime/stack-trace diagnostics.
-- `env.mb_host_ui(op, aPtr, aLen, bPtr, bLen, kindPtr, kindLen, outPtr, outCap)` — UI API bridge (op 0..6 = set, get, show, hide, navigate, alert, log). Returns bytes written to `out` for `get`, 0 for others, or -1 after writing a NUL-terminated error message (the C side then calls `wrenAbortFiber`).
+- `env.mb_host_ui(op, aPtr, aLen, bPtr, bLen, kindPtr, kindLen, outPtr, outCap)` — UI API bridge (op 0..8 = set, get, show, hide, navigate, alert, log, back, canBack). Returns bytes written to `out` for `get` / `canBack`, 0 for others, or -1 after writing a NUL-terminated error message (the C side then calls `wrenAbortFiber`).
+- `env.mb_host_http(urlPtr, urlLen, okPtr, okLen, errPtr, errLen, outPtr, outCap)` — starts an asynchronous HTTP GET from the host; returns 0 on scheduling, or -1 after writing a NUL-terminated error message. The host later invokes the App callbacks through `mb_wren_call_string`.
 - `wasi_snapshot_preview1.clock_time_get`, `wasi_snapshot_preview1.poll_oneoff` — stubbed in JS (clock uses `Date.now()` nanoseconds).

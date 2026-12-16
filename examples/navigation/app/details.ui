@@ -1,0 +1,13 @@
+<window title="Details">
+  <column padding="16" spacing="12">
+    <text size="22">Details</text>
+    <text bind="note">-</text>
+    <text id="detailsWidgetCount" bind="widgetCount">0</text>
+    <row spacing="8">
+      <button id="detailsToSettings" on-click="openSettings">Open settings</button>
+      <button id="backFromDetails" on-click="goBack">Back (UI.back)</button>
+      <button id="homeFromDetails" on-click="goHome">Home (navigate)</button>
+    </row>
+    <text bind="historyText">Can go back: false</text>
+  </column>
+</window>

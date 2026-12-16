@@ -1,0 +1,17 @@
+{
+  "name": "Navigation",
+  "version": "1.0.0",
+  "description": "Screen navigation history (UI.navigate / UI.back / UI.canBack) and embedded windows",
+  "entry": {
+    "ui": "app/main.ui",
+    "wren": "app/main.wren"
+  },
+  "screens": {
+    "details": "app/details.ui",
+    "settings": "app/settings.ui",
+    "widget": "app/widget.ui"
+  },
+  "runtime": {
+    "logLevel": "info"
+  }
+}

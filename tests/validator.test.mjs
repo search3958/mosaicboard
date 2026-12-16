@@ -34,15 +34,15 @@ test('annotates nodes with uid, id, bind, handler, visible and value fields', ()
 
 test('rejects unknown components with location and element label', () => {
   assert.throws(
-    () => parseAndValidate('<window>\n  <column>\n    <slider value="1"/>\n  </column>\n</window>'),
+    () => parseAndValidate('<window>\n  <column>\n    <video value="1"/>\n  </column>\n</window>'),
     (err) => {
       const fields = errorFields(err);
       assert.equal(fields.code, ErrorCodes.UI_UNKNOWN_COMPONENT);
       assert.equal(fields.file, 'app/main.ui');
       assert.equal(fields.line, 3);
       assert.equal(fields.column, 5);
-      assert.equal(fields.element, '<slider>');
-      assert.match(fields.message, /Unknown component <slider>/);
+      assert.equal(fields.element, '<video>');
+      assert.match(fields.message, /Unknown component <video>/);
       return true;
     },
   );

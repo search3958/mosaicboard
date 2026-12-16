@@ -13,6 +13,14 @@ export const UI_PRELUDE = `class UI {
   foreign static navigate(screen)
   foreign static alert(message)
   foreign static log(message)
+  foreign static back()
+  foreign static canBack()
+}
+
+class HTTP {
+  foreign static get_(url, onSuccess, onError)
+  static get(url, onSuccess) { get_(url, onSuccess, null) }
+  static get(url, onSuccess, onError) { get_(url, onSuccess, onError) }
 }
 `;
 
@@ -69,6 +77,9 @@ export class WrenEngine {
         },
         mb_host_ui: (op, aPtr, aLen, bPtr, bLen, kindPtr, kindLen, outPtr, outCap) => (
           engine._hostUi(op, aPtr, aLen, bPtr, bLen, kindPtr, kindLen, outPtr, outCap)
+        ),
+        mb_host_http: (urlPtr, urlLen, okPtr, okLen, errPtr, errLen, outPtr, outCap) => (
+          engine._hostHttp(urlPtr, urlLen, okPtr, okLen, errPtr, errLen, outPtr, outCap)
         ),
       },
       wasi_snapshot_preview1: {
@@ -205,6 +216,11 @@ export class WrenEngine {
         case 4: this.ui.navigate(a); return 0;
         case 5: this.ui.alert(a); return 0;
         case 6: this.ui.log(a); return 0;
+        case 7: this.ui.back(); return 0;
+        case 8: {
+          const value = this.ui.canBack() ? 'true' : 'false';
+          return this._writeOutString(outPtr, outCap, value);
+        }
         default:
           throw new MosaicError(ErrorCodes.UI_API_ERROR, `Unknown UI API operation: ${op}`);
       }
@@ -212,6 +228,38 @@ export class WrenEngine {
       const mosaic = err instanceof MosaicError
         ? err
         : new MosaicError(ErrorCodes.UI_API_ERROR, err?.message ?? String(err), { cause: err });
+      this._uiError = {
+        code: mosaic.code,
+        message: mosaic.message,
+        file: mosaic.file,
+        line: mosaic.line,
+        column: mosaic.column,
+        element: mosaic.element,
+        attribute: mosaic.attribute,
+        details: mosaic.details,
+      };
+      this._writeErrorString(outPtr, outCap, `${mosaic.code}: ${mosaic.message}`);
+      return -1;
+    }
+  }
+
+  _hostHttp(urlPtr, urlLen, okPtr, okLen, errPtr, errLen, outPtr, outCap) {
+    const url = this._readString(urlPtr, urlLen);
+    const ok = this._readString(okPtr, okLen);
+    const err = this._readString(errPtr, errLen);
+    try {
+      if (!this.ui) {
+        throw new MosaicError(ErrorCodes.RUNTIME_NOT_STARTED, 'HTTP API is not attached to the Wren engine');
+      }
+      if (typeof this.ui.http !== 'function') {
+        throw new MosaicError(ErrorCodes.UI_API_ERROR, 'HTTP API is not available in this runtime');
+      }
+      this.ui.http(url, ok, err);
+      return 0;
+    } catch (error) {
+      const mosaic = error instanceof MosaicError
+        ? error
+        : new MosaicError(ErrorCodes.HTTP_ERROR, error?.message ?? String(error), { cause: error });
       this._uiError = {
         code: mosaic.code,
         message: mosaic.message,
@@ -306,11 +354,40 @@ export class WrenEngine {
     return result === 1;
   }
 
+  /**
+   * Checks a method on the instantiated App class without touching the VM API
+   * stack. Safe to call while Wren is executing (unlike hasMethod).
+   */
+  hasAppMethod(signature) {
+    if (!this.exports || typeof this.exports.mb_wren_has_app_method !== 'function') return false;
+    const result = this._withStrings([signature], ([s], [sl]) => (
+      this.exports.mb_wren_has_app_method(s, sl)
+    ));
+    return result === 1;
+  }
+
   /** Calls a zero-argument method on the App instance. Throws MosaicError on failure. */
   callApp(methodName, fileLabel = 'main.wren') {
     this._errorEntries = [];
     this._uiError = null;
     const result = this._withStrings([methodName], ([ptr], [len]) => this.exports.mb_wren_call(ptr, len));
+    if (result === 0) return;
+    if (result === 2) throw this._buildError(ErrorCodes.WREN_RUNTIME_ERROR, fileLabel);
+    throw new MosaicError(ErrorCodes.WREN_RUNTIME_ERROR, `Failed to call '${methodName}' (bridge code ${result})`, {
+      file: fileLabel,
+    });
+  }
+
+  /**
+   * Calls a one-argument method on the App instance with a string argument.
+   * Used by asynchronous HTTP completion callbacks.
+   */
+  callAppWithString(methodName, arg, fileLabel = 'main.wren') {
+    this._errorEntries = [];
+    this._uiError = null;
+    const result = this._withStrings([methodName, String(arg ?? '')], ([m, a], [ml, al]) => (
+      this.exports.mb_wren_call_string(m, ml, a, al)
+    ));
     if (result === 0) return;
     if (result === 2) throw this._buildError(ErrorCodes.WREN_RUNTIME_ERROR, fileLabel);
     throw new MosaicError(ErrorCodes.WREN_RUNTIME_ERROR, `Failed to call '${methodName}' (bridge code ${result})`, {
@@ -359,9 +436,12 @@ export class WrenEngine {
       return `[${moduleName} line ${e.line}] in ${e.message}`;
     });
     // The first stack frame is the App method itself, reported as [main line N] in ...
+    // Skip frames that belong to the Wren prelude wrappers (HTTP.get), which are
+    // interpreted as their own source unit before main.wren.
+    const isPreludeWrapper = (entry) => /^get_?\(/.test(entry.message ?? '');
     let line = null;
     for (const entry of stack) {
-      if (entry.line > 0) { line = entry.line; break; }
+      if (entry.line > 0 && !isPreludeWrapper(entry)) { line = entry.line; break; }
     }
 
     if (uiError) {

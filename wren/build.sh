@@ -40,8 +40,10 @@ mkdir -p "$here/dist"
   -Wl,--export=mb_wren_has_variable \
   -Wl,--export=mb_wren_instantiate \
   -Wl,--export=mb_wren_has_instance \
+  -Wl,--export=mb_wren_has_app_method \
   -Wl,--export=mb_wren_has_method \
   -Wl,--export=mb_wren_call \
+  -Wl,--export=mb_wren_call_string \
   -Wl,--export=mb_opt_random \
   -Wl,--export=mb_opt_meta \
   -Wl,--export=mb_wren_shutdown \

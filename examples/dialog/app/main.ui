@@ -1,0 +1,12 @@
+<window title="Alert Dialog">
+  <column padding="16" spacing="12">
+    <text size="22">Custom alert dialog</text>
+    <text size="13">UI.alert opens an in-app modal dialog instead of window.alert(). Close it with the OK button, Enter or Escape.</text>
+    <input id="message" bind="message" placeholder="Message text"/>
+    <row spacing="8">
+      <button id="showAlert" on-click="showAlert">Show alert</button>
+      <button id="showQueued" on-click="showQueued">Show two alerts</button>
+    </row>
+    <text id="status" bind="status">Ready</text>
+  </column>
+</window>

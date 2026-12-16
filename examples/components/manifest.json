@@ -1,0 +1,12 @@
+{
+  "name": "Components",
+  "version": "1.0.0",
+  "description": "Interactive showcase of every mosaicboard component",
+  "entry": {
+    "ui": "app/main.ui",
+    "wren": "app/main.wren"
+  },
+  "runtime": {
+    "logLevel": "info"
+  }
+}
