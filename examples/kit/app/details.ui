@@ -1,0 +1,22 @@
+<window title="Details" transition="fullscreen" primary="#7A4FBF" back="auto">
+  <scroll padding="20" spacing="18">
+    <card>
+      <text size="22">Details</text>
+      <text size="15">This window declares transition="fullscreen": it slides in from the right edge with its left half cropped until the crop resolves, and the screen behind it dims. Its primary colour is its own, so every tonal surface here is purple while the app stays green.</text>
+    </card>
+
+    <row spacing="10">
+      <button id="detailAlert" icon="info" on-click="alertHere">Alert (slide-in)</button>
+      <button id="goBack" variant="tonal" on-click="goBack">Back</button>
+      <button id="detailSettings" variant="outlined" to="settings" transition="instant">Settings (instant)</button>
+    </row>
+
+    <text id="detailStatus" bind="detailStatus">Opened</text>
+
+    <chat-bubble side="received" time="now">All screens share one Wren state, so this conversation follows you.</chat-bubble>
+
+    <list>
+      <list-item value="first" icon="folder" on-click="detailTapped">A row on the details screen</list-item>
+    </list>
+  </scroll>
+</window>

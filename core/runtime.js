@@ -11,18 +11,22 @@ import {
   walkElements,
   textContent,
   elementLabel,
+  listOrderKeys,
   BIND_TYPES,
   VALUE_BEARING,
   COLLAPSIBLE,
+  DEFAULT_TRANSITION,
 } from './validator.js';
 import { StateStore } from './state.js';
 import { EventManager } from './events.js';
 import { UI_PRELUDE } from './wren-engine.js';
 import { createFetchHttpClient } from './http.js';
+import { StorageStore, storageNamespace } from './storage.js';
 
-const MANIFEST_FIELDS = new Set(['name', 'version', 'description', 'entry', 'runtime', 'screens', 'theme']);
+const MANIFEST_FIELDS = new Set(['name', 'version', 'description', 'entry', 'runtime', 'screens', 'theme', 'transition']);
 const MAX_EMBED_DEPTH = 5;
 const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+const TRANSITION_MODES = new Set(['smooth', 'fullscreen', 'instant']);
 
 /**
  * Validates manifest.json. It only carries app metadata, entry points and
@@ -92,6 +96,11 @@ export function validateManifest(manifest, { file = 'manifest.json' } = {}) {
       fail(`Manifest field 'theme.primary' must be a hex colour (#RGB or #RRGGBB)`);
     }
   }
+  if (manifest.transition !== undefined) {
+    if (typeof manifest.transition !== 'string' || !TRANSITION_MODES.has(manifest.transition)) {
+      fail(`Manifest field 'transition' must be "smooth", "fullscreen" or "instant"`);
+    }
+  }
   return manifest;
 }
 
@@ -109,7 +118,7 @@ export class MosaicRuntime {
    * @param {(error: MosaicError) => void} [options.onError]
    * @param {{get: (url: string) => Promise<string>}} [options.httpClient]
    */
-  constructor({ loader, renderer, engine, logger = null, onError = null, httpClient = null }) {
+  constructor({ loader, renderer, engine, logger = null, onError = null, httpClient = null, storage = null, storageBackend = null }) {
     if (!loader) throw new TypeError('MosaicRuntime requires a loader');
     if (!engine) throw new TypeError('MosaicRuntime requires a WrenEngine');
     this.loader = loader;
@@ -118,6 +127,8 @@ export class MosaicRuntime {
     this.logger = logger ?? new Logger({ scope: 'mosaicboard' });
     this.onError = onError;
     this.httpClient = httpClient ?? createFetchHttpClient();
+    this.storageBackend = storageBackend;
+    this.storage = storage;
 
     this.state = new StateStore();
     this.events = new EventManager();
@@ -149,10 +160,17 @@ export class MosaicRuntime {
       hide: (id) => this._uiSetVisible(id, false),
       navigate: (screen) => this._uiNavigate(screen),
       alert: (message) => this._uiAlert(message),
+      toast: (message, action) => this._uiToast(message, action),
       log: (message) => this._uiLog(message),
       back: () => this._uiBack(),
       canBack: () => this._uiCanBack(),
       http: (url, onSuccess, onError) => this._uiHttp(url, onSuccess, onError),
+      storage: {
+        set: (key, value, kind) => this.storage.set(key, value, kind),
+        get: (key) => this.storage.get(key),
+        remove: (key) => this.storage.remove(key),
+        clear: () => this.storage.clear(),
+      },
     };
   }
 
@@ -190,6 +208,13 @@ export class MosaicRuntime {
     this.uiUrl = this.loader.resolve(manifestUrl, this.uiFile);
     this.wrenUrl = this.loader.resolve(manifestUrl, this.wrenFile);
     this.currentScreen = 'main';
+
+    if (!this.storage) {
+      this.storage = new StorageStore({
+        namespace: storageNamespace(manifest),
+        backend: this.storageBackend,
+      });
+    }
 
     const [uiSource, wrenSource] = await Promise.all([
       this._loadText(this.uiUrl, ErrorCodes.UI_FILE_NOT_FOUND, `UI file not found: ${this.uiFile}`, { file: this.uiFile }),
@@ -269,6 +294,7 @@ export class MosaicRuntime {
       case 'chip':
       case 'textarea':
       case 'list-item':
+      case 'chat-bubble':
         return textContent(node);
       case 'input':
         return '';
@@ -277,7 +303,14 @@ export class MosaicRuntime {
         return node.attrs.checked === 'true';
       case 'accordion-item':
       case 'sidebar':
+      case 'bottom-sheet':
         return node.attrs.open === 'true';
+      case 'bottom-nav': {
+        const items = (node.children ?? []).filter((c) => c.type === 'element' && c.tag === 'bottom-nav-item');
+        return items[0]?.attrs.value ?? '';
+      }
+      case 'list':
+        return listOrderKeys(node).join(',');
       case 'tabs': {
         const tabs = (node.children ?? []).filter((c) => c.type === 'element' && c.tag === 'tab');
         return tabs[0]?.attrs.value ?? '';
@@ -443,6 +476,9 @@ export class MosaicRuntime {
 
   _mountRenderer(transition = {}) {
     if (!this.renderer) return;
+    const mode = this.tree?.attrs?.transition
+      ?? this.manifest?.transition
+      ?? DEFAULT_TRANSITION;
     try {
       this.renderer.mount(this.tree, {
         onEvent: (node, type) => { void this.dispatch(node, type); },
@@ -459,6 +495,7 @@ export class MosaicRuntime {
         appName: this.manifest?.name ?? '',
         appVersion: this.manifest?.version ?? null,
         direction: transition.direction ?? 'initial',
+        transition: mode,
         canBack: this.history.length > 0,
         themePrimary: this.manifest?.theme?.primary ?? null,
       });
@@ -511,6 +548,7 @@ export class MosaicRuntime {
       case 'switch':
       case 'accordion-item':
       case 'sidebar':
+      case 'bottom-sheet':
         if (typeof rawValue === 'boolean') return rawValue;
         return rawValue === 'true' || rawValue === 1 || rawValue === '1';
       case 'slider':
@@ -813,18 +851,32 @@ export class MosaicRuntime {
   }
 
   async _swapScreen(screen, { rel, url, root }, direction = 'forward') {
-    // Let the renderer play the closing half of the container transform while
-    // the outgoing screen is still in the DOM.
-    if (direction === 'back' && this._mounted && this.renderer && typeof this.renderer.leaveScreen === 'function') {
-      try {
-        await this.renderer.leaveScreen('back');
-      } catch (err) {
-        this.logger.error(`Renderer transition failed: ${err?.message ?? err}`);
+    const transition = root.attrs?.transition
+      ?? this.manifest?.transition
+      ?? DEFAULT_TRANSITION;
+    // A screen change with a transition keeps the outgoing screen on screen
+    // for the duration of the animation: the renderer takes ownership of that
+    // DOM (and drops its listeners) instead of tearing it down.
+    let retained = false;
+    if (this._mounted && this.renderer) {
+      if (typeof this.renderer.prepareSwap === 'function') {
+        try {
+          retained = this.renderer.prepareSwap(direction, transition) === true;
+        } catch (err) {
+          this.logger.error(`Renderer transition preparation failed: ${err?.message ?? err}`);
+          retained = false;
+        }
+      } else if (direction === 'back' && typeof this.renderer.leaveScreen === 'function') {
+        try {
+          await this.renderer.leaveScreen('back');
+        } catch (err) {
+          this.logger.error(`Renderer transition failed: ${err?.message ?? err}`);
+        }
       }
     }
     // Tear down the whole screen: DOM, DOM listeners, event bindings and state
     // subscriptions. Navigation is a screen swap, not an incremental update.
-    if (this._mounted && this.renderer && typeof this.renderer.destroy === 'function') {
+    if (!retained && this._mounted && this.renderer && typeof this.renderer.destroy === 'function') {
       try {
         this.renderer.destroy();
       } catch (err) {
@@ -1112,11 +1164,94 @@ export class MosaicRuntime {
       });
     }
     try {
-      this.renderer.showAlert(message);
+      this.renderer.showAlert(String(message));
     } catch (err) {
       throw new MosaicError(ErrorCodes.RENDER_ERROR, `UI.alert failed: ${err?.message ?? err}`, {
         file: this.uiFile,
         cause: err,
+      });
+    }
+  }
+
+  /** Turns a Wren method name into a snackbar action label: `markRead` -> "Mark read". */
+  _actionLabel(handler) {
+    const spaced = String(handler)
+      .replace(/[_-]+/g, ' ')
+      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (spaced.length === 0) return 'Action';
+    return spaced.charAt(0).toUpperCase() + spaced.slice(1).toLowerCase();
+  }
+
+  _uiToast(message, action = '') {
+    if (!this.renderer || typeof this.renderer.showToast !== 'function') {
+      throw new MosaicError(ErrorCodes.RENDER_ERROR, 'UI.toast: the renderer does not implement showToast(message)', {
+        file: this.uiFile,
+      });
+    }
+    if (typeof message !== 'string' || message.trim().length === 0) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, 'UI.toast: message must be a non-empty string', {
+        file: this.wrenFile,
+      });
+    }
+    const handler = typeof action === 'string' ? action.trim() : '';
+    // eslint-disable-next-line no-control-regex
+    if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(message)) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, 'UI.toast: message contains control characters', {
+        file: this.wrenFile,
+      });
+    }
+    if (handler.length > 0) {
+      const exists = typeof this.engine.hasAppMethod === 'function'
+        ? this.engine.hasAppMethod(`${handler}()`)
+        : this.engine.hasMethod(this.appClass, `${handler}()`, false);
+      if (!exists) {
+        throw new MosaicError(
+          ErrorCodes.UI_EVENT_HANDLER_NOT_FOUND,
+          `UI.toast: action '${handler}' is not defined in class ${this.appClass}`,
+          { file: this.wrenFile },
+        );
+      }
+    }
+    try {
+      return this.renderer.showToast(message, {
+        action: handler.length > 0 ? this._actionLabel(handler) : null,
+        onAction: handler.length > 0 ? () => this._runToastAction(handler) : null,
+      });
+    } catch (err) {
+      throw new MosaicError(ErrorCodes.RENDER_ERROR, `UI.toast failed: ${err?.message ?? err}`, {
+        file: this.uiFile,
+        cause: err,
+      });
+    }
+  }
+
+  _runToastAction(handler) {
+    try {
+      this.engine.callApp(handler, this.wrenFile);
+    } catch (err) {
+      const base = asMosaicError(err, ErrorCodes.WREN_RUNTIME_ERROR, `Toast action '${handler}' failed`, {
+        file: this.wrenFile,
+      });
+      this._report(new MosaicError(base.code, base.message, {
+        file: base.file ?? this.wrenFile,
+        line: base.line,
+        column: base.column,
+        cause: base.cause ?? null,
+        related: base.related,
+        uiError: base.uiError,
+        details: base.details,
+      }));
+      return;
+    }
+    if (this._pendingAction) {
+      const action = this._pendingAction;
+      this._pendingAction = null;
+      void this._runAction(action).catch((err) => {
+        this._report(asMosaicError(err, ErrorCodes.UI_NAVIGATE_FAILED, `Navigation failed after toast action '${handler}'`, {
+          file: this.uiFile,
+        }));
       });
     }
   }

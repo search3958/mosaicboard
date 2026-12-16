@@ -38,7 +38,9 @@ export class FakeRenderer {
     this.updates = [];
     this.errors = [];
     this.alerts = [];
+    this.toasts = [];
     this.destroyCount = 0;
+    this.origins = [];
     this.mounted = false;
     this.callbacks = null;
   }
@@ -58,6 +60,17 @@ export class FakeRenderer {
   showAlert(message) {
     this.alerts.push(message);
   }
+
+  showToast(message, options = {}) {
+    this.toasts.push({ message, ...options });
+    return () => {};
+  }
+
+  captureOrigin(node) {
+    this.origins.push(node);
+  }
+
+  clearOrigin() {}
 
   showError(error) {
     this.errors.push(error);
@@ -89,7 +102,7 @@ export function createRecordingLogger(level = 'debug') {
  * Builds a runtime backed by an in-memory loader. `files` maps memory paths to
  * file contents; manifestUrl defaults to '/mem/manifest.json'.
  */
-export function createMemoryRuntime(files, { manifestUrl = '/mem/manifest.json', logLevel = 'debug', renderer = null } = {}) {
+export function createMemoryRuntime(files, { manifestUrl = '/mem/manifest.json', logLevel = 'debug', renderer = null, storageBackend = null, storage = null } = {}) {
   const engine = WrenEngine.fromBytes(WASM_BYTES, {});
   const fakeRenderer = renderer ?? new FakeRenderer();
   const { logger, entries } = createRecordingLogger(logLevel);
@@ -98,6 +111,8 @@ export function createMemoryRuntime(files, { manifestUrl = '/mem/manifest.json',
     renderer: fakeRenderer,
     engine,
     logger,
+    storageBackend,
+    storage,
   });
   return { runtime, engine, renderer: fakeRenderer, logger, logEntries: entries, manifestUrl };
 }

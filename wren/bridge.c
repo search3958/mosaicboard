@@ -216,6 +216,82 @@ static void ui_can_back(WrenVM* wren)
   wrenSetSlotBool(wren, 0, out_buf[0] == 't');
 }
 
+// UI.toast_(message, action) — the action is a Wren method name or null.
+static void ui_toast(WrenVM* wren)
+{
+  const char* message = NULL;
+  int message_len = require_string(wren, 1, "toast", &message);
+  if (message_len < 0) return;
+
+  const char* action = "";
+  int action_len = 0;
+  WrenType action_type = wrenGetSlotType(wren, 2);
+  if (action_type == WREN_TYPE_STRING)
+  {
+    action = wrenGetSlotBytes(wren, 2, &action_len);
+  }
+  else if (action_type != WREN_TYPE_NULL)
+  {
+    abort_usage(wren, "toast", "a method name or null for the action", "another type");
+    return;
+  }
+
+  out_buf[0] = '\0';
+  int r = mb_host_ui(9, message, message_len, action, action_len, "", 0, out_buf, MB_OUT_CAP);
+  finish_ui_call(wren, r, 0);
+}
+
+// Storage.set(key, value) — same value kinds as UI.set.
+static void storage_set(WrenVM* wren)
+{
+  const char* key = NULL;
+  int key_len = require_string(wren, 1, "Storage.set", &key);
+  if (key_len < 0) return;
+
+  const char* value = NULL;
+  int value_len = 0;
+  const char* kind = "";
+  char value_copy[64];
+  WrenType value_type = wrenGetSlotType(wren, 2);
+  if (value_type == WREN_TYPE_STRING)
+  {
+    value = wrenGetSlotBytes(wren, 2, &value_len);
+    kind = "string";
+  }
+  else if (value_type == WREN_TYPE_NUM)
+  {
+    double number = wrenGetSlotDouble(wren, 2);
+    value_len = snprintf(value_copy, sizeof(value_copy), "%.17g", number);
+    value = value_copy;
+    kind = "number";
+  }
+  else if (value_type == WREN_TYPE_BOOL)
+  {
+    value = wrenGetSlotBool(wren, 2) ? "true" : "false";
+    value_len = (int)strlen(value);
+    kind = "bool";
+  }
+  else
+  {
+    abort_usage(wren, "Storage.set", "a string, number or boolean value", "another type");
+    return;
+  }
+
+  out_buf[0] = '\0';
+  int r = mb_host_ui(10, key, key_len, value, value_len, kind, (int)strlen(kind), out_buf, MB_OUT_CAP);
+  finish_ui_call(wren, r, 0);
+}
+
+static void storage_get(WrenVM* wren) { ui_get_string(wren, 11, "Storage.get", 1); }
+static void storage_remove(WrenVM* wren) { ui_get_string(wren, 12, "Storage.remove", 0); }
+
+static void storage_clear(WrenVM* wren)
+{
+  out_buf[0] = '\0';
+  int r = mb_host_ui(13, "", 0, "", 0, "", 0, out_buf, MB_OUT_CAP);
+  finish_ui_call(wren, r, 0);
+}
+
 // HTTP.get_(url, onSuccess, onError) — starts an asynchronous request and returns
 // immediately; the host invokes the App callbacks when it completes.
 static void http_get_foreign(WrenVM* wren)
@@ -263,6 +339,15 @@ static WrenForeignMethodFn bindForeignMethod(WrenVM* wren, const char* module,
     if (strcmp(signature, "log(_)") == 0) return ui_log;
     if (strcmp(signature, "back()") == 0) return ui_back;
     if (strcmp(signature, "canBack()") == 0) return ui_can_back;
+    if (strcmp(signature, "toast_(_,_)") == 0) return ui_toast;
+    return NULL;
+  }
+  if (strcmp(class_name, "Storage") == 0)
+  {
+    if (strcmp(signature, "set(_,_)") == 0) return storage_set;
+    if (strcmp(signature, "get(_)") == 0) return storage_get;
+    if (strcmp(signature, "remove(_)") == 0) return storage_remove;
+    if (strcmp(signature, "clear()") == 0) return storage_clear;
     return NULL;
   }
   if (strcmp(class_name, "HTTP") == 0)

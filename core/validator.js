@@ -3,10 +3,14 @@
 // purpose and unhandled markup must never be silently ignored.
 
 import { MosaicError, ErrorCodes } from './errors.js';
+import { isIconName, ICON_NAMES } from './icons.js';
+
+/** Resolved transition mode used when nothing else says otherwise. */
+export const DEFAULT_TRANSITION = 'smooth';
 
 export const COMPONENTS = Object.freeze({
   // Layout -------------------------------------------------------------------
-  window: { kind: 'container', rootOnly: true, allowsText: false, attrs: ['title', 'primary', 'back'] },
+  window: { kind: 'container', rootOnly: true, allowsText: false, attrs: ['title', 'primary', 'back', 'transition'] },
   column: { kind: 'container', allowsText: false, attrs: ['id', 'width', 'height', 'padding', 'spacing'] },
   row: { kind: 'container', allowsText: false, attrs: ['id', 'width', 'height', 'padding', 'spacing'] },
   scroll: { kind: 'container', allowsText: false, attrs: ['id', 'width', 'height', 'padding', 'spacing'] },
@@ -23,10 +27,17 @@ export const COMPONENTS = Object.freeze({
   image: { kind: 'leaf', allowsText: false, required: ['src'], attrs: ['id', 'src', 'width', 'height'] },
 
   // Actions / inputs ---------------------------------------------------------
-  button: { kind: 'leaf', allowsText: true, attrs: ['id', 'on-click', 'to', 'toggle', 'variant', 'size', 'width', 'height'] },
-  chip: { kind: 'leaf', allowsText: true, attrs: ['id', 'on-click', 'size', 'width', 'height'] },
-  input: { kind: 'leaf', allowsText: false, attrs: ['id', 'bind', 'placeholder', 'size', 'width', 'height', 'on-change'] },
-  textarea: { kind: 'leaf', allowsText: true, attrs: ['id', 'bind', 'placeholder', 'rows', 'size', 'width', 'height', 'on-change'] },
+  // `button` deliberately has no radius/colour attribute: every corner and
+  // tone comes from the platform design system so apps match the OS.
+  button: {
+    kind: 'leaf',
+    allowsText: true,
+    attrs: ['id', 'on-click', 'to', 'toggle', 'variant', 'size', 'icon', 'icon-end', 'disabled', 'selected', 'transition', 'width', 'height'],
+  },
+  'button-group': { kind: 'container', allowsText: false, childrenOnly: ['button'], attrs: ['id', 'width', 'height', 'padding', 'spacing'] },
+  chip: { kind: 'leaf', allowsText: true, attrs: ['id', 'on-click', 'size', 'icon', 'selected', 'width', 'height'] },
+  input: { kind: 'leaf', allowsText: false, attrs: ['id', 'bind', 'placeholder', 'size', 'width', 'height', 'on-change', 'caret'] },
+  textarea: { kind: 'leaf', allowsText: true, attrs: ['id', 'bind', 'placeholder', 'rows', 'size', 'width', 'height', 'on-change', 'caret'] },
   checkbox: { kind: 'leaf', allowsText: true, attrs: ['id', 'bind', 'checked', 'size', 'width', 'height', 'on-change'] },
   switch: { kind: 'leaf', allowsText: true, attrs: ['id', 'bind', 'checked', 'size', 'width', 'height', 'on-change'] },
   'radio-group': { kind: 'container', allowsText: false, childrenOnly: ['radio'], attrs: ['id', 'bind', 'width', 'height', 'padding', 'spacing', 'on-change'] },
@@ -39,15 +50,42 @@ export const COMPONENTS = Object.freeze({
   progress: { kind: 'leaf', allowsText: false, attrs: ['id', 'bind', 'value', 'max', 'indeterminate', 'width', 'height'] },
 
   // Material 3 Expressive widgets --------------------------------------------
-  list: { kind: 'container', allowsText: false, childrenOnly: ['list-item'], attrs: ['id', 'width', 'height', 'padding'] },
-  'list-item': { kind: 'container', allowsText: true, attrs: ['id', 'bind', 'on-click', 'to', 'toggle', 'size', 'width', 'height'] },
+  list: { kind: 'container', allowsText: false, childrenOnly: ['list-item'], attrs: ['id', 'bind', 'sortable', 'on-change', 'width', 'height', 'padding'] },
+  'list-item': {
+    kind: 'container',
+    allowsText: true,
+    attrs: ['id', 'bind', 'value', 'icon', 'on-click', 'to', 'toggle', 'transition', 'size', 'width', 'height'],
+  },
   accordion: { kind: 'container', allowsText: false, childrenOnly: ['accordion-item'], attrs: ['id', 'width', 'height', 'padding'] },
   'accordion-item': { kind: 'container', allowsText: false, required: ['title'], attrs: ['id', 'bind', 'title', 'open', 'on-change'] },
   sidebar: { kind: 'container', allowsText: false, attrs: ['id', 'bind', 'open', 'width', 'padding', 'spacing', 'on-change'] },
-  fab: { kind: 'container', allowsText: true, attrs: ['id', 'on-click', 'to', 'size', 'width', 'height'] },
-  'fab-action': { kind: 'leaf', allowsText: false, required: ['label'], attrs: ['id', 'label', 'on-click', 'to'] },
+  fab: { kind: 'container', allowsText: true, attrs: ['id', 'on-click', 'to', 'icon', 'transition', 'size', 'width', 'height'] },
+  'fab-action': { kind: 'leaf', allowsText: false, required: ['label'], attrs: ['id', 'label', 'icon', 'on-click', 'to', 'transition'] },
   tabs: { kind: 'container', allowsText: false, childrenOnly: ['tab'], attrs: ['id', 'bind', 'size', 'width', 'on-change'] },
-  tab: { kind: 'leaf', allowsText: true, required: ['value'], attrs: ['value', 'panel'] },
+  tab: { kind: 'leaf', allowsText: true, required: ['value'], attrs: ['value', 'panel', 'icon'] },
+
+  // Sheets, bars and conversational UI ----------------------------------------
+  'bottom-sheet': {
+    kind: 'container',
+    allowsText: false,
+    attrs: ['id', 'bind', 'open', 'title', 'width', 'padding', 'spacing', 'on-change'],
+  },
+  'bottom-nav': { kind: 'container', allowsText: false, childrenOnly: ['bottom-nav-item'], attrs: ['id', 'bind', 'width', 'on-change'] },
+  'bottom-nav-item': {
+    kind: 'leaf',
+    allowsText: true,
+    required: ['value', 'label'],
+    attrs: ['id', 'value', 'label', 'icon', 'to', 'on-click', 'transition'],
+  },
+  toolbar: { kind: 'container', allowsText: true, attrs: ['id', 'title', 'width', 'padding', 'spacing'] },
+  'chat-bubble': {
+    kind: 'container',
+    allowsText: true,
+    attrs: ['id', 'bind', 'side', 'time', 'author', 'width'],
+  },
+
+  // Icons ---------------------------------------------------------------------
+  icon: { kind: 'leaf', allowsText: false, required: ['name'], attrs: ['name', 'size', 'width', 'height'] },
 });
 
 /** Expected state type for components that support `bind`. */
@@ -66,17 +104,32 @@ export const BIND_TYPES = Object.freeze({
   tabs: 'string',
   'accordion-item': 'boolean',
   sidebar: 'boolean',
+  'bottom-sheet': 'boolean',
+  'bottom-nav': 'string',
+  list: 'string',
+  'chat-bubble': 'string',
 });
 
 /** Components whose value can be read/written via UI.get / UI.set. */
 export const VALUE_BEARING = new Set([
   'text', 'badge', 'button', 'chip', 'input', 'textarea', 'checkbox', 'switch',
   'radio-group', 'select', 'slider', 'progress', 'list-item', 'tabs',
-  'accordion-item', 'sidebar',
+  'accordion-item', 'sidebar', 'bottom-sheet', 'bottom-nav', 'list',
+  'chat-bubble',
 ]);
 
 /** Components whose visibility is an expand/collapse state (UI.show / UI.hide). */
-export const COLLAPSIBLE = new Set(['accordion-item', 'sidebar']);
+export const COLLAPSIBLE = new Set(['accordion-item', 'sidebar', 'bottom-sheet']);
+
+/**
+ * Identity of each row of a sortable <list>, in document order.
+ * A row's own `value` attribute is its key; without one the trimmed label is.
+ */
+export function listOrderKeys(listNode) {
+  return (listNode.children ?? [])
+    .filter((child) => child.type === 'element' && child.tag === 'list-item')
+    .map((item, index) => item.attrs.value ?? textContent(item) ?? `item-${index + 1}`);
+}
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 const HANDLER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -86,10 +139,14 @@ const POSITIVE_INTEGER = /^[1-9]\d*$/;
 const BOOLEAN = /^(true|false)$/;
 const DIMENSION_ATTRS = new Set(['width', 'height', 'padding', 'spacing', 'size']);
 const NUMERIC_ATTRS = new Set(['min', 'max', 'value', 'step']);
-const BOOLEAN_ATTRS = new Set(['checked', 'selected', 'indeterminate', 'open']);
+const BOOLEAN_ATTRS = new Set(['checked', 'selected', 'indeterminate', 'open', 'sortable', 'disabled']);
 const COLOR_ATTRS = new Set(['primary']);
 const BACK_MODES = new Set(['auto', 'true', 'false']);
-const BUTTON_VARIANTS = new Set(['filled', 'tonal', 'outlined', 'text']);
+const BUTTON_VARIANTS = new Set(['filled', 'tonal', 'outlined', 'text', 'elevated']);
+const BUTTON_SIZES = new Set(['xs', 's', 'm', 'l', 'xl']);
+const TRANSITIONS = new Set(['smooth', 'fullscreen', 'instant']);
+const CARET_MODES = new Set(['native', 'smooth']);
+const BUBBLE_SIDES = new Set(['sent', 'received']);
 const SCREEN_NAME = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
@@ -247,6 +304,18 @@ export function validateUiTree(root, { file = '<ui>' } = {}) {
         },
       );
     }
+    if (node.tag === 'bottom-nav-item' && parentTag !== 'bottom-nav') {
+      throw new MosaicError(
+        ErrorCodes.UI_INVALID_CHILD,
+        `Component <bottom-nav-item> can only be used inside <bottom-nav>`,
+        {
+          file: node.location.file,
+          line: node.location.line,
+          column: node.location.column,
+          element: elementLabel(node),
+        },
+      );
+    }
     if (node.tag === 'option' && parentTag !== 'select') {
       throw new MosaicError(
         ErrorCodes.UI_INVALID_CHILD,
@@ -284,6 +353,14 @@ export function validateUiTree(root, { file = '<ui>' } = {}) {
             node,
             name,
             `Attribute '${name}' on <${node.tag}> must be a Wren method name, got "${value}"`,
+          );
+        }
+      } else if (name === 'size' && node.tag === 'button') {
+        if (!BUTTON_SIZES.has(value)) {
+          throw invalidAttr(
+            node,
+            name,
+            `Attribute 'size' on <button> must be "xs", "s", "m", "l" or "xl", got "${value}"`,
           );
         }
       } else if (DIMENSION_ATTRS.has(name)) {
@@ -339,7 +416,55 @@ export function validateUiTree(root, { file = '<ui>' } = {}) {
           throw invalidAttr(
             node,
             name,
-            `Attribute 'variant' on <${node.tag}> must be "filled", "tonal", "outlined" or "text", got "${value}"`,
+            `Attribute 'variant' on <${node.tag}> must be "filled", "tonal", "outlined", "text" or "elevated", got "${value}"`,
+          );
+        }
+      } else if (name === 'size' && node.tag === 'button') {
+        if (!BUTTON_SIZES.has(value)) {
+          throw invalidAttr(
+            node,
+            name,
+            `Attribute 'size' on <button> must be "xs", "s", "m", "l" or "xl", got "${value}"`,
+          );
+        }
+      } else if (name === 'transition') {
+        if (!TRANSITIONS.has(value)) {
+          throw invalidAttr(
+            node,
+            name,
+            `Attribute 'transition' on <${node.tag}> must be "smooth", "fullscreen" or "instant", got "${value}"`,
+          );
+        }
+      } else if (name === 'caret') {
+        if (!CARET_MODES.has(value)) {
+          throw invalidAttr(
+            node,
+            name,
+            `Attribute 'caret' on <${node.tag}> must be "native" or "smooth", got "${value}"`,
+          );
+        }
+      } else if (name === 'side') {
+        if (!BUBBLE_SIDES.has(value)) {
+          throw invalidAttr(
+            node,
+            name,
+            `Attribute 'side' on <${node.tag}> must be "sent" or "received", got "${value}"`,
+          );
+        }
+      } else if (name === 'name' && node.tag === 'icon') {
+        if (!isIconName(value)) {
+          throw invalidAttr(
+            node,
+            name,
+            `Attribute 'name' on <icon> must be one of the ${ICON_NAMES.length} bundled 0f8 symbols, got "${value}"`,
+          );
+        }
+      } else if (name === 'icon' || name === 'icon-end') {
+        if (!isIconName(value)) {
+          throw invalidAttr(
+            node,
+            name,
+            `Attribute '${name}' on <${node.tag}> must name a bundled 0f8 symbol, got "${value}"`,
           );
         }
       } else if (name === 'to') {
@@ -358,7 +483,8 @@ export function validateUiTree(root, { file = '<ui>' } = {}) {
             `Attribute '${name}' on <${node.tag}> must be an element id, got "${value}"`,
           );
         }
-      } else if (name === 'title' || name === 'label') {
+      } else if (name === 'title' || name === 'label' || name === 'author'
+        || (name === 'value' && node.tag === 'list-item')) {
         if (value.trim().length === 0) {
           throw invalidAttr(
             node,
@@ -391,6 +517,27 @@ export function validateUiTree(root, { file = '<ui>' } = {}) {
     if (node.tag === 'progress') {
       if (node.attrs.max !== undefined && Number(node.attrs.max) <= 0) {
         throw invalidAttr(node, 'max', `Attribute 'max' on <progress> must be greater than 0`);
+      }
+    }
+    // Value lists must be addressable: a duplicated value would make the
+    // selected entry ambiguous for bind / on-change.
+    if (node.tag === 'bottom-nav' || node.tag === 'tabs' || node.tag === 'select' || node.tag === 'radio-group') {
+      const childTag = node.tag === 'bottom-nav' ? 'bottom-nav-item'
+        : node.tag === 'tabs' ? 'tab'
+          : node.tag === 'select' ? 'option' : 'radio';
+      const seen = new Map();
+      for (const child of node.children ?? []) {
+        if (child.type !== 'element' || child.tag !== childTag) continue;
+        const value = child.attrs.value;
+        if (value === undefined) continue;
+        if (seen.has(value)) {
+          throw invalidAttr(
+            child,
+            'value',
+            `Duplicate value "${value}" in <${node.tag}>: already used at line ${seen.get(value)}`,
+          );
+        }
+        seen.set(value, child.location?.line ?? 0);
       }
     }
 
@@ -476,6 +623,9 @@ export function validateUiTree(root, { file = '<ui>' } = {}) {
     node.to = node.attrs.to ?? null;
     node.toggle = node.attrs.toggle ?? null;
     node.visible = !COLLAPSIBLE.has(node.tag) || node.attrs.open === 'true';
+    node.transition = node.attrs.transition ?? null;
+    node.selected = node.attrs.selected === 'true';
+    node.disabled = node.attrs.disabled === 'true';
     node.value = '';
     node.kind = schema.kind;
 

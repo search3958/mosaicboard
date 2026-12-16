@@ -12,20 +12,22 @@ import {
   DURATION,
   EASING,
   animate,
+  changeText,
   collapse,
   createScrim,
+  cropInsets,
   drawCheck,
+  enterScreen,
   expand,
   fade,
-  fadeTextChange,
   finished,
+  insetCss,
+  leaveScreen as animateScreenOut,
   pop,
   prefersReducedMotion,
-  ripple,
   stagger,
-  transformIn,
-  transformOut,
 } from './motion.js';
+import { attachSmoothCaret } from './caret.js';
 
 const DIMENSION_STYLES = {
   width: 'width',
@@ -72,7 +74,23 @@ const ICON = {
   chevronRight: 'M9 6l6 6-6 6',
   plus: 'M12 5v14M5 12h14',
   check: 'M5 12.5l4.2 4.3L19 7',
+  drag: 'M9 6h.01M9 12h.01M9 18h.01M15 6h.01M15 12h.01M15 18h.01',
 };
+
+/** CSS class for a bundled 0f8 symbol (validated before the renderer runs). */
+export function iconClass(name) {
+  return `mb-symbol mb-icon-${name}`;
+}
+
+/** "markRead" -> "Mark read", used for snackbar action labels. */
+export function actionLabel(handler) {
+  const spaced = String(handler ?? '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .trim();
+  if (spaced.length === 0) return 'Action';
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1).toLowerCase();
+}
 
 export class WebRenderer {
   /**
@@ -98,17 +116,45 @@ export class WebRenderer {
     this._openSelect = null;
     this.currentTheme = deriveTheme(DEFAULT_PRIMARY);
     this._bodyListeners = [];
+    this._selectBodyListeners = [];
+    this._caretHandles = new Map();
+    this._sortableHandles = [];
+    this._outgoing = null;
+    this._toastHost = null;
+    this._toastTimers = new Set();
+    this.transitionMode = 'smooth';
   }
 
   // --- mounting -----------------------------------------------------------------
+
+  /**
+   * Runtime hook called before a screen swap. With a transition, the current
+   * screen must stay visible while the next one animates in, so its DOM is
+   * handed over to `this._outgoing` (listeners removed: it is a picture now)
+   * instead of being destroyed.
+   *
+   * @param {'forward'|'back'|'initial'} direction
+   * @param {'smooth'|'fullscreen'|'instant'} transition
+   * @returns {boolean} true when the old screen was kept
+   */
+  prepareSwap(direction, transition = 'smooth') {
+    if (!this.root) return false;
+    if (transition === 'instant') return false;
+    if (prefersReducedMotion()) return false;
+    this._teardownTree({ keepRoot: true });
+    this._outgoing = { el: this.root, direction };
+    this.root = null;
+    return true;
+  }
 
   /** Mounts the UI tree into the container. Replaces any previously mounted tree. */
   mount(rootNode, callbacks = {}) {
     if (!rootNode || rootNode.type !== 'element') {
       throw new Error('WebRenderer.mount expects a UI element node');
     }
-    this.destroy();
+    this._teardownTree();
     this.callbacks = callbacks;
+    this.transitionMode = rootNode.attrs?.transition ?? callbacks.transition ?? 'smooth';
     const appTheme = deriveTheme(callbacks.themePrimary || DEFAULT_PRIMARY);
     // The page shell (and anything portaled to <body>: menus, dialogs) uses the
     // app theme; a <window primary="..."> only re-themes its own subtree.
@@ -121,34 +167,108 @@ export class WebRenderer {
     try {
       element = this._createElement(rootNode, { depth: 0 });
       this.root = element;
-      this.container.appendChild(element);
+      const outgoing = this._outgoing;
+      const direction = callbacks.direction ?? 'initial';
+      const origin = this._pendingOrigin;
+      this._pendingOrigin = null;
+      const mode = origin?.transition
+        ?? rootNode.attrs?.transition
+        ?? callbacks.transition
+        ?? 'smooth';
+
+      if (!outgoing) {
+        this.container.appendChild(element);
+      } else if (direction === 'back') {
+        // The incoming (parent) screen sits *behind* the outgoing child, which
+        // shrinks back into the rectangle the user pressed.
+        this.container.insertBefore(element, outgoing.el);
+      } else {
+        this.container.appendChild(element);
+      }
+
+      // Tab panels are declarative: the selected tab shows its panel, the rest
+      // stay collapsed. Applied before paint so no panel flashes open.
+      for (const [node, el] of this.nodeMap) {
+        if (node.tag === 'tabs') this._applyTabPanels(el, false);
+      }
+
+      if (outgoing) {
+        this._animateSwap({ element, outgoing, direction, mode, origin });
+      } else if (direction === 'forward') {
+        this._originStack.push(origin);
+        this._animateEnter(element, { mode, origin });
+      } else if (direction === 'initial') {
+        this._originStack = [];
+        fade(element, [0.65, 1], DURATION.standard);
+      }
+      this._attachCarets();
     } catch (err) {
       this.destroy();
       throw err;
     }
+  }
 
-    const direction = callbacks.direction ?? 'initial';
-    if (direction === 'initial') this._originStack = [];
-    // Tab panels are declarative: the selected tab shows its panel, the rest stay
-    // collapsed. Applied before paint so no panel flashes open.
-    for (const [node, el] of this.nodeMap) {
-      if (node.tag === 'tabs') this._applyTabPanels(el, false);
+  _animateEnter(element, { mode, origin }) {
+    if (mode === 'instant') return;
+    const scrim = mode === 'smooth' ? this._track(createScrim(this.document)) : null;
+    if (scrim) this.container.insertBefore(scrim, element);
+    element._mbLayerAbove = null;
+    const animation = enterScreen(element, { mode, origin, scrim });
+    finished(animation).then(() => {
+      if (scrim) {
+        fade(scrim, [Number(scrim.style.opacity || 1), 0], DURATION.fast);
+        this._removeTransient(scrim);
+      }
+    });
+  }
+
+  _animateSwap({ element, outgoing, direction, mode, origin }) {
+    const previous = outgoing.el;
+    if (mode === 'instant' || prefersReducedMotion()) {
+      this._removeTransient(previous);
+      if (direction === 'back') this._originStack.pop();
+      this._outgoing = null;
+      return;
     }
-    if (direction === 'forward') {
-      const origin = this._pendingOrigin;
-      this._pendingOrigin = null;
-      this._originStack.push(origin);
-      const scrim = createScrim(this.document);
-      this._track(scrim);
-      this.container.insertBefore(scrim, element);
-      const animation = transformIn(element, { origin, scrim });
-      finished(animation).then(() => {
-        fade(scrim, [Number(scrim.style.opacity || 0.32), 0], DURATION.fast);
-        window.setTimeout(() => scrim.remove(), 200);
+    const scrim = mode === 'smooth' ? this._track(createScrim(this.document)) : null;
+    if (scrim) {
+      // Between the two screens: above the incoming one, below the outgoing one.
+      if (direction === 'back') {
+        scrim.style.opacity = '1';
+        scrim.style.backdropFilter = 'blur(6px)';
+        this.container.insertBefore(scrim, previous);
+      } else {
+        this.container.insertBefore(scrim, element);
+      }
+    }
+    if (direction === 'back') {
+      const target = this._originStack.pop() ?? origin;
+      if (mode === 'fullscreen') {
+        animate(element, [{ filter: 'brightness(0.72)' }, { filter: 'brightness(1)' }], {
+          duration: DURATION.standard + 40, easing: EASING.close,
+        });
+      }
+      this._outgoing = null;
+      animateScreenOut(previous, { mode, origin: target, scrim }).then(() => {
+        this._removeTransient(previous);
+        if (scrim) this._removeTransient(scrim);
       });
-    } else if (direction === 'initial') {
-      fade(element, [0.65, 1], DURATION.standard);
+      return;
     }
+    this._outgoing = null;
+    this._originStack.push(origin);
+    element._mbLayerAbove = previous;
+    const animation = enterScreen(element, { mode, origin, scrim });
+    finished(animation).then(() => {
+      this._removeTransient(previous);
+      if (scrim) this._removeTransient(scrim);
+    });
+  }
+
+  _removeTransient(element) {
+    if (!element) return;
+    this._transient.delete(element);
+    if (element.parentNode) element.parentNode.removeChild(element);
   }
 
   _track(element) {
@@ -167,6 +287,12 @@ export class WebRenderer {
     this._bodyListeners.push({ el: this.document, type, listener, options });
   }
 
+  /** Document listeners owned by an open select menu (closed independently). */
+  _listenSelectBody(type, listener, options) {
+    this.document.addEventListener(type, listener, options);
+    this._selectBodyListeners.push({ el: this.document, type, listener, options });
+  }
+
   _appendChildren(el, node) {
     for (const child of elementChildren(node)) el.appendChild(this._createElement(child));
     return el;
@@ -182,7 +308,6 @@ export class WebRenderer {
     el.tabIndex = 0;
     el.classList.add('mb-interactive');
     const activate = (event) => {
-      ripple(el, event, { color: 'var(--mb-on-surface)' });
       this._emit(node, 'click', event);
     };
     this._listen(el, 'click', activate);
@@ -266,54 +391,30 @@ export class WebRenderer {
       // Actions / inputs ---------------------------------------------------------
       case 'button':
       case 'chip': {
-        el = doc.createElement('button');
-        el.type = 'button';
-        if (node.tag === 'button') {
-          el.className = `mb-button mb-button-${node.attrs.variant ?? 'filled'}`;
-        } else {
-          el.className = 'mb-chip';
-        }
-        const label = doc.createElement('span');
-        label.className = 'mb-label';
-        label.textContent = node.value ?? '';
-        el.appendChild(label);
-        if (node.to !== null || node.toggle !== null) el.classList.add('mb-button-navigates');
-        this._listen(el, 'click', (event) => {
-          ripple(el, event);
-          this._emit(node, 'click', event);
-        });
+        el = this._createButton(node);
+        break;
+      }
+      case 'button-group': {
+        el = doc.createElement('div');
+        el.className = 'mb-button-group';
+        el.setAttribute('role', 'group');
+        this._appendChildren(el, node);
+        break;
+      }
+      case 'icon': {
+        el = this._createIcon(node);
+        break;
+      }
+      case 'toolbar': {
+        el = this._createToolbar(node);
         break;
       }
       case 'input': {
-        el = doc.createElement('input');
-        el.type = 'text';
-        el.className = 'mb-input';
-        el.value = node.value ?? '';
-        if (node.attrs.placeholder !== undefined) el.placeholder = node.attrs.placeholder;
-        this._listen(el, 'input', () => {
-          if (this.callbacks?.onInput) this.callbacks.onInput(node, el.value);
-        });
-        if (node.changeHandler !== null) {
-          this._listen(el, 'change', () => {
-            if (this.callbacks?.onEvent) this.callbacks.onEvent(node, 'change');
-          });
-        }
+        el = this._createTextInput(node, false);
         break;
       }
       case 'textarea': {
-        el = doc.createElement('textarea');
-        el.className = 'mb-textarea';
-        el.rows = node.attrs.rows !== undefined ? Number(node.attrs.rows) : 3;
-        el.value = node.value ?? '';
-        if (node.attrs.placeholder !== undefined) el.placeholder = node.attrs.placeholder;
-        this._listen(el, 'input', () => {
-          if (this.callbacks?.onInput) this.callbacks.onInput(node, el.value);
-        });
-        if (node.changeHandler !== null) {
-          this._listen(el, 'change', () => {
-            if (this.callbacks?.onEvent) this.callbacks.onEvent(node, 'change');
-          });
-        }
+        el = this._createTextInput(node, true);
         break;
       }
       case 'checkbox': {
@@ -361,6 +462,7 @@ export class WebRenderer {
         el.className = 'mb-list';
         el.setAttribute('role', 'list');
         this._appendChildren(el, node);
+        if (node.attrs.sortable === 'true') this._initSortable(el, node);
         break;
       }
       case 'list-item': {
@@ -397,6 +499,25 @@ export class WebRenderer {
       }
       case 'tabs': {
         el = this._createTabs(node);
+        break;
+      }
+      case 'bottom-nav': {
+        el = this._createBottomNav(node);
+        break;
+      }
+      case 'bottom-nav-item': {
+        // Rendered by <bottom-nav>.
+        el = doc.createElement('span');
+        el.className = 'mb-bottom-nav-item';
+        el.textContent = node.attrs.label ?? '';
+        break;
+      }
+      case 'bottom-sheet': {
+        el = this._createBottomSheet(node);
+        break;
+      }
+      case 'chat-bubble': {
+        el = this._createChatBubble(node);
         break;
       }
       case 'tab':
@@ -438,7 +559,7 @@ export class WebRenderer {
       el.style.height = `${node.attrs.height}px`;
     }
 
-    if (node.visible === false && !['accordion-item', 'sidebar', 'fab'].includes(node.tag)) {
+    if (node.visible === false && !['accordion-item', 'sidebar', 'bottom-sheet', 'fab'].includes(node.tag)) {
       el.hidden = true;
     }
 
@@ -475,8 +596,7 @@ export class WebRenderer {
       back.setAttribute('aria-label', 'Back');
       back.setAttribute('data-mb-back', '');
       back.appendChild(svgIcon(doc, ICON.back, { className: 'mb-icon' }));
-      this._listen(back, 'click', (event) => {
-        ripple(back, event);
+      this._listen(back, 'click', () => {
         if (this.callbacks?.onBack) this.callbacks.onBack();
       });
       bar.appendChild(back);
@@ -497,15 +617,21 @@ export class WebRenderer {
     overlays.className = 'mb-window-overlays';
     el.appendChild(overlays);
 
+    const navLayer = doc.createElement('div');
+    navLayer.className = 'mb-window-nav';
+    el.appendChild(navLayer);
+
     const fabLayer = doc.createElement('div');
     fabLayer.className = 'mb-fab-layer';
     el.appendChild(fabLayer);
 
     for (const child of elementChildren(node)) {
-      if (child.tag === 'sidebar') overlays.appendChild(this._createElement(child, { depth: depth + 1 }));
+      if (child.tag === 'sidebar' || child.tag === 'bottom-sheet') overlays.appendChild(this._createElement(child, { depth: depth + 1 }));
       else if (child.tag === 'fab') fabLayer.appendChild(this._createElement(child, { depth: depth + 1 }));
+      else if (child.tag === 'bottom-nav') navLayer.appendChild(this._createElement(child, { depth: depth + 1 }));
       else content.appendChild(this._createElement(child, { depth: depth + 1 }));
     }
+    if (navLayer.childNodes.length === 0) navLayer.remove();
     return el;
   }
 
@@ -544,15 +670,144 @@ export class WebRenderer {
 
   // --- text-like value elements ----------------------------------------------------
 
-  _labelOf(el) {
-    return el.querySelector('.mb-label') ?? el;
+  _labelOf(el, { create = false } = {}) {
+    const existing = el.querySelector('.mb-label');
+    if (existing) return existing;
+    if (!create) return el;
+    const label = this.document.createElement('span');
+    label.className = 'mb-label';
+    el.appendChild(label);
+    return label;
   }
 
   _setLabelText(el, value) {
-    const label = this._labelOf(el);
-    const value_ = String(value ?? '');
-    if (label.textContent === value_) return;
-    fadeTextChange(label, () => { label.textContent = value_; });
+    const label = this._labelOf(el, { create: true });
+    const next = String(value ?? '');
+    if (label.textContent === next) return;
+    changeText(label, next);
+  }
+
+  // --- icons and buttons ------------------------------------------------------------
+
+  /** A bundled 0f8 symbol as a decorative inline mask. */
+  _iconSpan(name, extraClass = '') {
+    const span = this.document.createElement('span');
+    span.className = `${iconClass(name)}${extraClass ? ` ${extraClass}` : ''}`;
+    span.setAttribute('aria-hidden', 'true');
+    return span;
+  }
+
+  _createIcon(node) {
+    // Standalone icons are decoration: the label belongs on the control that
+    // uses them, so a screen reader does not announce the artwork.
+    return this._iconSpan(node.attrs.name, 'mb-symbol-standalone');
+  }
+
+  _createButton(node) {
+    const doc = this.document;
+    const el = doc.createElement('button');
+    el.type = 'button';
+    const variant = node.tag === 'chip' ? 'chip' : (node.attrs.variant ?? 'filled');
+    const size = node.attrs.size ?? 'm';
+    if (node.tag === 'button') {
+      el.className = `mb-button mb-button-${variant} mb-size-${size}`;
+    } else {
+      el.className = `mb-chip mb-size-${size}`;
+    }
+    const text = String(node.value ?? '');
+    if (node.attrs.icon) el.appendChild(this._iconSpan(node.attrs.icon));
+    if (text.length > 0) {
+      const label = doc.createElement('span');
+      label.className = 'mb-label';
+      label.textContent = text;
+      el.appendChild(label);
+    }
+    if (node.attrs['icon-end']) el.appendChild(this._iconSpan(node.attrs['icon-end']));
+    if (text.length === 0 && node.attrs.icon) {
+      el.classList.add('mb-icon-only');
+      el.setAttribute('aria-label', node.attrs.icon);
+    }
+    if (node.attrs.selected === 'true') {
+      el.classList.add('mb-selected');
+      el.setAttribute('aria-pressed', 'true');
+    }
+    if (node.attrs.disabled === 'true') {
+      el.disabled = true;
+      el.setAttribute('aria-disabled', 'true');
+    }
+    if (node.to !== null || node.toggle !== null) el.classList.add('mb-button-navigates');
+    this._listen(el, 'click', (event) => {
+      if (el.disabled) return;
+      this._emit(node, 'click', event);
+    });
+    return el;
+  }
+
+  _createToolbar(node) {
+    const doc = this.document;
+    const el = doc.createElement('div');
+    el.className = 'mb-toolbar';
+    el.setAttribute('role', 'toolbar');
+    if (node.attrs.title !== undefined) {
+      const title = doc.createElement('span');
+      title.className = 'mb-toolbar-title';
+      title.textContent = node.attrs.title;
+      el.appendChild(title);
+    }
+    for (const child of node.children ?? []) {
+      if (child.type === 'text') {
+        const text = doc.createElement('span');
+        text.className = 'mb-toolbar-text';
+        text.textContent = child.value;
+        el.appendChild(text);
+      } else {
+        el.appendChild(this._createElement(child));
+      }
+    }
+    return el;
+  }
+
+  _createTextInput(node, isTextarea) {
+    const doc = this.document;
+    const el = doc.createElement(isTextarea ? 'textarea' : 'input');
+    if (!isTextarea) el.type = 'text';
+    el.className = isTextarea ? 'mb-textarea' : 'mb-input';
+    if (isTextarea) el.rows = node.attrs.rows !== undefined ? Number(node.attrs.rows) : 3;
+    el.value = node.value ?? '';
+    if (node.attrs.placeholder !== undefined) el.placeholder = node.attrs.placeholder;
+    el._mbCaretMode = node.attrs.caret === 'smooth' ? 'smooth' : 'native';
+    this._listen(el, 'input', () => {
+      if (this.callbacks?.onInput) this.callbacks.onInput(node, el.value);
+    });
+    if (node.changeHandler !== null) {
+      this._listen(el, 'change', () => {
+        if (this.callbacks?.onEvent) this.callbacks.onEvent(node, 'change');
+      });
+    }
+    return el;
+  }
+
+  /** Attaches the opt-in gliding caret once the field is in the document. */
+  _attachCarets() {
+    for (const [node, el] of this.nodeMap) {
+      if ((node.tag !== 'input' && node.tag !== 'textarea') || el._mbCaretMode !== 'smooth') continue;
+      if (this._caretHandles.has(node)) continue;
+      try {
+        this._caretHandles.set(node, attachSmoothCaret(el, { document: this.document }));
+      } catch {
+        // A caret proxy is an enhancement: a measurement failure keeps the
+        // native caret instead of breaking the field.
+        el._mbCaretMode = 'native';
+        el.style.caretColor = '';
+      }
+    }
+  }
+
+  _detachCarets() {
+    for (const handle of this._caretHandles.values()) {
+      try { handle.destroy(); } catch { /* ignore */ }
+    }
+    this._caretHandles.clear();
   }
 
   // --- inputs & controls ------------------------------------------------------------
@@ -610,15 +865,21 @@ export class WebRenderer {
 
   _animateCheck(el, checked) {
     const box = el.querySelector('.mb-checkbox-box');
+    if (!box) return;
     if (checked) {
-      pop(box, { from: 0.82 });
+      // Exactly one animation draws the mark (drawCheck) and one scales the
+      // box. The stylesheet keeps the static end state, so nothing re-draws.
       drawCheck(el._mbCheckPath);
-      ripple(box, null, { color: 'var(--mb-primary)' });
+      animate(box, [
+        { transform: 'scale(0.86)' },
+        { transform: 'scale(1)' },
+      ], { duration: DURATION.control, easing: EASING.spring });
     } else {
-      animate(box, [{ transform: 'scale(1)' }, { transform: 'scale(0.88)' }, { transform: 'scale(1)' }], {
-        duration: DURATION.fast + 40,
-        easing: EASING.spring,
-      });
+      animate(box, [
+        { transform: 'scale(1)' },
+        { transform: 'scale(0.9)' },
+        { transform: 'scale(1)' },
+      ], { duration: DURATION.fast + 40, easing: EASING.standard });
     }
   }
 
@@ -651,7 +912,8 @@ export class WebRenderer {
     }
     this._listen(input, 'change', (event) => {
       el.classList.toggle('mb-switch-on', input.checked);
-      pop(handle, { from: 0.86, duration: DURATION.fast });
+      // The knob glides on its own CSS transition (position + size); adding a
+      // WAAPI transform here would fight that transition and snap.
       if (this.callbacks?.onChange) this.callbacks.onChange(node, input.checked, event);
     });
     return el;
@@ -725,8 +987,7 @@ export class WebRenderer {
     el.appendChild(chevron);
     el._mbValueEl = value;
 
-    this._listen(el, 'click', (event) => {
-      ripple(el, event, { color: 'var(--mb-on-surface)' });
+    this._listen(el, 'click', () => {
       this._toggleSelectMenu(node, el);
     });
     this._listen(el, 'keydown', (event) => {
@@ -752,7 +1013,7 @@ export class WebRenderer {
     const next = String(value ?? '');
     if (String(el._mbValue) === next && el._mbValueEl.textContent === this._optionLabel(el, next)) return;
     el._mbValue = next;
-    fadeTextChange(el._mbValueEl, () => { el._mbValueEl.textContent = this._optionLabel(el, next); });
+    changeText(el._mbValueEl, this._optionLabel(el, next));
     if (this._openSelect && this._openSelect.trigger === el) this._highlightSelect(el);
   }
 
@@ -819,9 +1080,8 @@ export class WebRenderer {
         el.focus();
       }
     };
-    this._listenBody('pointerdown', onPointerDown, true);
-    this._listenBody('keydown', onKey, true);
-    this._selectDocListeners = true;
+    this._listenSelectBody('pointerdown', onPointerDown, true);
+    this._listenSelectBody('keydown', onKey, true);
   }
 
   _highlightSelect(trigger) {
@@ -903,18 +1163,15 @@ export class WebRenderer {
     open.trigger.setAttribute('aria-expanded', 'false');
     open.trigger.removeAttribute('aria-activedescendant');
     open.trigger.classList.remove('mb-select-open');
-    if (this._selectDocListeners) {
-      for (const { el, type, listener, options } of this._bodyListeners) {
-        el.removeEventListener(type, listener, options);
-      }
-      this._bodyListeners = [];
-      this._selectDocListeners = false;
+    for (const { el, type, listener, options } of this._selectBodyListeners) {
+      el.removeEventListener(type, listener, options);
     }
+    this._selectBodyListeners = [];
     const menu = open.menu;
     const animation = animate(menu, [
       { opacity: 1, transform: 'none' },
       { opacity: 0, transform: 'scale(0.94)' },
-    ], { duration: DURATION.fast, easing: EASING.emphasizedOut });
+    ], { duration: DURATION.fast + 40, easing: EASING.close });
     finished(animation).then(() => {
       menu.remove();
       this._transient.delete(menu);
@@ -961,6 +1218,8 @@ export class WebRenderer {
     el.className = 'mb-list-item';
     const interactive = node.handler !== null || node.to !== null || node.toggle !== null;
     if (interactive) el.classList.add('mb-list-item-interactive');
+    if (node.attrs.value !== undefined) el.dataset.mbKey = node.attrs.value;
+    if (node.attrs.icon) el.appendChild(this._iconSpan(node.attrs.icon, 'mb-list-item-icon'));
     const label = doc.createElement('span');
     label.className = 'mb-label mb-list-item-label';
     label.textContent = node.value ?? '';
@@ -971,7 +1230,8 @@ export class WebRenderer {
     if (trailing.childNodes.length > 0) {
       el.appendChild(trailing);
       el.classList.add('mb-list-item-rich');
-    } else {
+    } else if (interactive) {
+      // A chevron promises navigation; a static row must not show one.
       el.appendChild(svgIcon(doc, ICON.chevronRight, { className: 'mb-icon mb-list-item-chevron' }));
     }
     if (interactive) this._interactive(el, node, { role: 'button' });
@@ -1010,7 +1270,6 @@ export class WebRenderer {
     el._mbHeader = header;
 
     this._listen(header, 'click', (event) => {
-      ripple(header, event, { color: 'var(--mb-on-surface)' });
       const next = el.dataset.open !== 'true';
       // A bound accordion is driven by the state subscription so that every
       // bound element agrees; an unbound one animates right here.
@@ -1080,6 +1339,303 @@ export class WebRenderer {
     return el;
   }
 
+  _createBottomSheet(node) {
+    const doc = this.document;
+    const el = doc.createElement('div');
+    el.className = 'mb-bottom-sheet';
+    const open = node.visible === true;
+    el.dataset.open = String(open);
+    if (open) el.classList.add('mb-sheet-open');
+
+    const scrim = doc.createElement('div');
+    scrim.className = 'mb-sheet-scrim';
+    scrim.setAttribute('aria-hidden', 'true');
+    el.appendChild(scrim);
+
+    const panel = doc.createElement('section');
+    panel.className = 'mb-sheet-panel';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-modal', 'true');
+    panel.tabIndex = -1;
+    if (node.attrs.width !== undefined) panel.style.maxWidth = `${node.attrs.width}px`;
+
+    const handle = doc.createElement('div');
+    handle.className = 'mb-sheet-handle';
+    handle.setAttribute('aria-hidden', 'true');
+    panel.appendChild(handle);
+    if (node.attrs.title !== undefined) {
+      const title = doc.createElement('h2');
+      title.className = 'mb-sheet-title';
+      title.textContent = node.attrs.title;
+      panel.appendChild(title);
+    }
+    const content = doc.createElement('div');
+    content.className = 'mb-sheet-content';
+    for (const child of elementChildren(node)) content.appendChild(this._createElement(child));
+    panel.appendChild(content);
+    el.appendChild(panel);
+    el._mbPanel = panel;
+    el._mbScrim = scrim;
+    el._mbContent = content;
+
+    const requestClose = (event) => {
+      if (el.dataset.open !== 'true') return;
+      if (node.bind !== null) {
+        if (this.callbacks?.onChange) this.callbacks.onChange(node, false, event);
+      } else {
+        this._applyCollapsible(node, el, false);
+        if (this.callbacks?.onChange) this.callbacks.onChange(node, false, event);
+      }
+    };
+    this._listen(scrim, 'click', requestClose);
+    this._listen(panel, 'keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        requestClose(event);
+      }
+    });
+    panel.setAttribute('aria-hidden', String(!open));
+    panel.inert = !open;
+    if (open) {
+      window.requestAnimationFrame(() => {
+        try { panel.focus({ preventScroll: true }); } catch { /* ignore */ }
+      });
+    }
+    return el;
+  }
+
+  _createBottomNav(node) {
+    const doc = this.document;
+    const el = doc.createElement('nav');
+    el.className = 'mb-bottom-nav';
+    el.setAttribute('role', 'tablist');
+    el._mbItems = [];
+    for (const child of elementChildren(node)) {
+      if (child.tag !== 'bottom-nav-item') continue;
+      const button = doc.createElement('button');
+      button.type = 'button';
+      button.className = 'mb-bottom-nav-item';
+      button.setAttribute('role', 'tab');
+      button.setAttribute('data-mb-component', 'bottom-nav-item');
+      button.setAttribute('data-mb-value', child.attrs.value);
+      if (child.uid) button.setAttribute('data-mb-uid', child.uid);
+      if (child.id) {
+        button.setAttribute('data-mb-id', child.id);
+        this._idNodes.set(child.id, child);
+      }
+      const indicator = doc.createElement('span');
+      indicator.className = 'mb-bottom-nav-indicator';
+      indicator.setAttribute('aria-hidden', 'true');
+      const icon = this._iconSpan(child.attrs.icon, 'mb-bottom-nav-icon');
+      const label = doc.createElement('span');
+      label.className = 'mb-label mb-bottom-nav-label';
+      label.textContent = textOf(child) || child.attrs.label;
+      button.appendChild(indicator);
+      button.appendChild(icon);
+      button.appendChild(label);
+      this.nodeMap.set(child, button);
+      el._mbItems.push({ node: child, el: button, value: child.attrs.value });
+      this._listen(button, 'click', (event) => {
+        this._selectNavItem(node, el, child.attrs.value, { notify: true });
+        // A tab-like entry without a screen or handler only moves the selector.
+        if (child.handler !== null || child.to !== null) this._emit(child, 'click', event);
+      });
+      el.appendChild(button);
+    }
+    el._mbNode = node;
+    this._applyNavSelection(node, el, node.value ?? '');
+    return el;
+  }
+
+  _applyNavSelection(node, el, value) {
+    const target = String(value ?? '');
+    let active = null;
+    for (const entry of el._mbItems ?? []) {
+      const selected = String(entry.value) === target;
+      entry.el.setAttribute('aria-selected', String(selected));
+      entry.el.classList.toggle('mb-bottom-nav-active', selected);
+      if (selected) active = entry;
+    }
+    if (!active && el._mbItems?.length) {
+      active = el._mbItems[0];
+      active.el.setAttribute('aria-selected', 'true');
+      active.el.classList.add('mb-bottom-nav-active');
+    }
+    el._mbActive = active;
+    void node;
+  }
+
+  _selectNavItem(node, el, value, { notify = false } = {}) {
+    if (String(el._mbActive?.value ?? '') === String(value)) return;
+    this._applyNavSelection(node, el, value);
+    if (notify && this.callbacks?.onChange) this.callbacks.onChange(node, String(value));
+  }
+
+  _createChatBubble(node) {
+    const doc = this.document;
+    const side = node.attrs.side ?? 'received';
+    const row = doc.createElement('div');
+    row.className = `mb-chat-row mb-chat-row-${side}`;
+    const bubble = doc.createElement('div');
+    bubble.className = 'mb-chat-bubble';
+    if (node.attrs.author !== undefined) {
+      const author = doc.createElement('span');
+      author.className = 'mb-chat-author';
+      author.textContent = node.attrs.author;
+      bubble.appendChild(author);
+    }
+    const label = doc.createElement('span');
+    label.className = 'mb-label mb-chat-text';
+    label.textContent = node.value ?? '';
+    bubble.appendChild(label);
+    for (const child of elementChildren(node)) bubble.appendChild(this._createElement(child));
+    if (node.attrs.time !== undefined) {
+      const time = doc.createElement('span');
+      time.className = 'mb-chat-time';
+      time.textContent = node.attrs.time;
+      bubble.appendChild(time);
+    }
+    row.appendChild(bubble);
+    return row;
+  }
+
+  // --- sortable lists -----------------------------------------------------------------
+
+  _listRows(el) {
+    return [...el.children].filter((child) => child.classList?.contains('mb-list-item'));
+  }
+
+  _rowKey(row) {
+    if (row.dataset.mbKey) return row.dataset.mbKey;
+    const label = row.querySelector('.mb-list-item-label');
+    return (label?.textContent ?? '').trim();
+  }
+
+  _initSortable(el, node) {
+    el.classList.add('mb-list-sortable');
+    el.dataset.mbSortable = 'true';
+    const doc = this.document;
+    const rows = this._listRows(el);
+    for (const row of rows) {
+      row.tabIndex = 0;
+      row.setAttribute('aria-roledescription', 'sortable row');
+      if (!row.querySelector('.mb-drag-handle')) {
+        const handle = this._iconSpan('drag', 'mb-drag-handle');
+        row.insertBefore(handle, row.firstChild);
+      }
+    }
+
+    const commit = () => this._commitListOrder(node, el);
+
+    this._listen(el, 'keydown', (event) => {
+      if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+      const row = event.target.closest('.mb-list-item');
+      if (!row || row.parentNode !== el) return;
+      const list = this._listRows(el);
+      const index = list.indexOf(row);
+      const next = event.key === 'ArrowUp' ? index - 1 : index + 1;
+      if (next < 0 || next >= list.length) return;
+      event.preventDefault();
+      const anchor = event.key === 'ArrowUp' ? list[next] : list[next].nextSibling;
+      el.insertBefore(row, anchor);
+      row.focus();
+      commit();
+    });
+
+    let stopDrag = null;
+    const cleanup = () => {
+      if (stopDrag) stopDrag();
+      stopDrag = null;
+    };
+    this._sortableHandles.push({ cleanup });
+
+    this._listen(el, 'pointerdown', (event) => {
+      if (event.button !== 0) return;
+      const row = event.target.closest('.mb-list-item');
+      if (!row || row.parentNode !== el) return;
+      if (event.target.closest('button, a, input, textarea, select')) return;
+      const startY = event.clientY;
+      const pointerId = event.pointerId;
+      let dragging = false;
+
+      const onMove = (moveEvent) => {
+        if (moveEvent.pointerId !== pointerId) return;
+        const dy = moveEvent.clientY - startY;
+        if (!dragging) {
+          if (Math.abs(dy) < 6) return;
+          dragging = true;
+          el.classList.add('mb-list-dragging');
+          row.classList.add('mb-list-item-dragging');
+          // A drag must not leave a text selection behind.
+          try { doc.getSelection()?.removeAllRanges(); } catch { /* ignore */ }
+          try { row.setPointerCapture(pointerId); } catch { /* ignore */ }
+        }
+        moveEvent.preventDefault();
+        const over = this._listRows(el).find((other) => {
+          if (other === row) return false;
+          const rect = other.getBoundingClientRect();
+          return moveEvent.clientY >= rect.top && moveEvent.clientY <= rect.bottom;
+        });
+        if (!over) return;
+        const rect = over.getBoundingClientRect();
+        const after = moveEvent.clientY > rect.top + rect.height / 2;
+        el.insertBefore(row, after ? over.nextSibling : over);
+      };
+
+      const onUp = () => {
+        doc.removeEventListener('pointermove', onMove);
+        doc.removeEventListener('pointerup', onUp);
+        doc.removeEventListener('pointercancel', onUp);
+        stopDrag = null;
+        if (!dragging) return;
+        el.classList.remove('mb-list-dragging');
+        row.classList.remove('mb-list-item-dragging');
+        // Swallow the click that follows a drag so a draggable row does not
+        // also navigate when the user only reordered it.
+        const swallow = (clickEvent) => {
+          clickEvent.stopPropagation();
+          clickEvent.preventDefault();
+        };
+        el.addEventListener('click', swallow, { capture: true, once: true });
+        window.setTimeout(() => el.removeEventListener('click', swallow, true), 320);
+        commit();
+      };
+
+      stopDrag = () => {
+        doc.removeEventListener('pointermove', onMove);
+        doc.removeEventListener('pointerup', onUp);
+        doc.removeEventListener('pointercancel', onUp);
+      };
+      doc.addEventListener('pointermove', onMove, { passive: false });
+      doc.addEventListener('pointerup', onUp);
+      doc.addEventListener('pointercancel', onUp);
+    });
+  }
+
+  /** Reports the row order as a comma-separated list of row keys. */
+  _commitListOrder(node, el) {
+    const order = this._listRows(el).map((row) => this._rowKey(row)).join(',');
+    if (node.value === order) return;
+    if (this.callbacks?.onChange) this.callbacks.onChange(node, order);
+  }
+
+  /** Reorders the rows to match a bound value (e.g. restored from Storage). */
+  _applyListOrder(el, value) {
+    const keys = String(value ?? '').split(',').map((key) => key.trim()).filter((key) => key.length > 0);
+    if (keys.length === 0) return;
+    const rows = this._listRows(el);
+    if (keys.length !== rows.length) return;
+    const byKey = new Map(rows.map((row) => [this._rowKey(row), row]));
+    const fragment = this.document.createDocumentFragment();
+    for (const key of keys) {
+      const row = byKey.get(key);
+      if (!row) return;
+      fragment.appendChild(row);
+      byKey.delete(key);
+    }
+    el.appendChild(fragment);
+  }
+
   _createFab(node) {
     const doc = this.document;
     const host = doc.createElement('div');
@@ -1098,12 +1654,12 @@ export class WebRenderer {
         button.setAttribute('data-mb-component', 'fab-action');
         if (action.uid) button.setAttribute('data-mb-uid', action.uid);
         if (action.id) button.setAttribute('data-mb-id', action.id);
+        if (action.attrs.icon) button.appendChild(this._iconSpan(action.attrs.icon));
         const label = doc.createElement('span');
         label.className = 'mb-label';
         label.textContent = action.attrs.label ?? '';
         button.appendChild(label);
         this._listen(button, 'click', (event) => {
-          ripple(button, event, { color: 'var(--mb-on-surface)' });
           this._setFabOpen(host, false);
           this._emit(action, 'click', event);
         });
@@ -1123,12 +1679,14 @@ export class WebRenderer {
       label.className = 'mb-label';
       label.textContent = labelText;
       main.appendChild(label);
+    } else if (node.attrs.icon) {
+      main.appendChild(this._iconSpan(node.attrs.icon));
+      main.setAttribute('aria-label', node.attrs.icon);
     } else {
       main.appendChild(svgIcon(doc, actions.length > 0 ? ICON.plus : ICON.plus, { className: 'mb-icon' }));
     }
     host._mbMain = main;
     this._listen(main, 'click', (event) => {
-      ripple(main, event);
       if (actions.length > 0) {
         this._setFabOpen(host, host.dataset.open !== 'true');
         return;
@@ -1184,11 +1742,14 @@ export class WebRenderer {
       button.setAttribute('data-mb-component', 'tab');
       if (child.uid) button.setAttribute('data-mb-uid', child.uid);
       button.setAttribute('data-mb-value', child.attrs.value);
-      button.textContent = textOf(child);
+      if (child.attrs.icon) button.appendChild(this._iconSpan(child.attrs.icon));
+      const tabLabel = doc.createElement('span');
+      tabLabel.className = 'mb-label';
+      tabLabel.textContent = textOf(child);
+      button.appendChild(tabLabel);
       this.nodeMap.set(child, button);
       el._mbTabs.push({ node: child, el: button, value: child.attrs.value, panel: child.attrs.panel ?? null });
-      this._listen(button, 'click', (event) => {
-        ripple(button, event, { color: 'var(--mb-primary)' });
+      this._listen(button, 'click', () => {
         this._selectTab(node, el, child.attrs.value, { notify: true });
       });
       this._listen(button, 'keydown', (event) => {
@@ -1284,7 +1845,11 @@ export class WebRenderer {
 
   // --- container transform hooks -------------------------------------------------------
 
-  /** Records where the user pressed, so the next screen can grow from there. */
+  /**
+   * Records where the user pressed, so the next screen (or alert) can grow from
+   * that exact rectangle. A `transition` attribute on the pressed element wins
+   * over the screen/manifest default for this one navigation.
+   */
   captureOrigin(node) {
     const el = this.nodeMap.get(node);
     if (!el || typeof el.getBoundingClientRect !== 'function') return;
@@ -1299,6 +1864,9 @@ export class WebRenderer {
     this._pendingOrigin = {
       rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
       radius,
+      transition: node.transition ?? node.attrs?.transition ?? null,
+      node,
+      el,
     };
   }
 
@@ -1306,12 +1874,11 @@ export class WebRenderer {
     this._pendingOrigin = null;
   }
 
-  /** Plays the closing half of the container transform for UI.back / header back. */
+  /** Closing half of a transition when the runtime keeps no old screen. */
   async leaveScreen(direction = 'back') {
-    if (!this.root) return;
-    if (direction !== 'back') return;
+    if (!this.root || direction !== 'back') return;
     const origin = this._originStack.pop() ?? null;
-    await transformOut(this.root, { origin });
+    await animateScreenOut(this.root, { mode: this.transitionMode, origin });
   }
 
   // --- value updates ----------------------------------------------------------------
@@ -1336,7 +1903,6 @@ export class WebRenderer {
         if (input.checked !== checked) {
           input.checked = checked;
           el.classList.toggle('mb-switch-on', checked);
-          pop(el._mbHandle, { from: 0.86, duration: DURATION.fast });
         }
         break;
       }
@@ -1371,8 +1937,17 @@ export class WebRenderer {
         this._selectTab(node, el, rawValue, { notify: false });
         break;
       }
+      case 'bottom-nav': {
+        this._selectNavItem(node, el, rawValue, { notify: false });
+        break;
+      }
+      case 'list': {
+        this._applyListOrder(el, rawValue);
+        break;
+      }
       case 'accordion-item':
-      case 'sidebar': {
+      case 'sidebar':
+      case 'bottom-sheet': {
         this._applyCollapsible(node, el, Boolean(rawValue));
         break;
       }
@@ -1384,17 +1959,16 @@ export class WebRenderer {
       }
       case 'fab':
         break;
-      case 'list-item': {
+      case 'list-item':
+      case 'chat-bubble': {
         this._setLabelText(el, rawValue);
         break;
       }
       default: {
-        if (el.classList.contains('mb-button') || el.classList.contains('mb-chip')
-          || el.classList.contains('mb-text') || el.classList.contains('mb-badge')) {
+        if (el.classList.contains('mb-button') || el.classList.contains('mb-chip')) {
           this._setLabelText(el, rawValue);
         } else {
-          const value = String(rawValue ?? '');
-          fadeTextChange(el, () => { el.textContent = value; });
+          changeText(el, String(rawValue ?? ''));
         }
       }
     }
@@ -1410,6 +1984,20 @@ export class WebRenderer {
       el._mbHeader?.setAttribute('aria-expanded', String(open));
       if (open) expand(el._mbBody, { content: el._mbContent });
       else collapse(el._mbBody, { content: el._mbContent });
+      return;
+    }
+    if (node.tag === 'bottom-sheet') {
+      // Sheet: CSS transitions carry the slide, the scrim fade and the closing
+      // easing; the class is the single source of the visual state.
+      el.classList.toggle('mb-sheet-open', open);
+      const sheet = el._mbPanel;
+      if (sheet) {
+        sheet.setAttribute('aria-hidden', String(!open));
+        sheet.inert = !open;
+      }
+      if (open) {
+        try { sheet?.focus({ preventScroll: true }); } catch { /* ignore */ }
+      }
       return;
     }
     // Sidebar: CSS transitions carry the slide and the scrim; the class is the
@@ -1431,7 +2019,7 @@ export class WebRenderer {
     if (!el) throw new Error(`WebRenderer has no DOM node for element ${node.uid}`);
     const hasValue = Object.prototype.hasOwnProperty.call(patch, 'value');
     const hasVisible = Object.prototype.hasOwnProperty.call(patch, 'visible');
-    if (node.tag === 'accordion-item' || node.tag === 'sidebar') {
+    if (node.tag === 'accordion-item' || node.tag === 'sidebar' || node.tag === 'bottom-sheet') {
       if (hasVisible) this._applyCollapsible(node, el, Boolean(patch.visible));
       else if (hasValue) this._applyCollapsible(node, el, Boolean(patch.value));
       return;
@@ -1457,8 +2045,48 @@ export class WebRenderer {
 
   /** In-app modal dialog for UI.alert(message). No browser window.alert() is used. */
   showAlert(message) {
-    this._alertQueue.push(String(message));
+    // The rectangle (and mode) belong to the press that asked for the alert.
+    const origin = this._pendingOrigin;
+    this._alertQueue.push({ message: String(message), origin });
     if (!this.activeDialog) this._showNextDialog();
+  }
+
+  /** Per-mode alert entrance: card expansion, small slide-in, or nothing. */
+  _alertEnter(dialog, backdrop, origin, mode) {
+    if (mode === 'instant' || prefersReducedMotion()) return;
+    if (mode === 'smooth' && origin?.rect) {
+      const insets = cropInsets(origin.rect);
+      const radius = Math.min(origin.radius ?? 16, 28);
+      animate(dialog, [
+        { clipPath: insetCss(insets, radius), opacity: 0.5 },
+        { clipPath: insetCss({ top: 0, right: 0, bottom: 0, left: 0 }, 0), opacity: 1 },
+      ], { duration: DURATION.transform, easing: EASING.emphasizedIn });
+      const content = [dialog.querySelector('.mb-dialog-title'), dialog.querySelector('.mb-dialog-message'), dialog.querySelector('.mb-dialog-actions')];
+      for (const part of content) {
+        if (!part) continue;
+        animate(part, [
+          { opacity: 0, filter: 'blur(6px)' },
+          { opacity: 1, filter: 'blur(0px)' },
+        ], { duration: DURATION.standard, delay: 80, easing: EASING.standard });
+      }
+      fade(backdrop, [0, 1], DURATION.fast);
+      // The pressed control's own text blurs away as the alert takes over.
+      const trigger = origin.el;
+      const label = trigger?.querySelector?.('.mb-label') ?? trigger;
+      if (label) {
+        animate(label, [
+          { opacity: 1, filter: 'blur(0px)' },
+          { opacity: 0.1, filter: 'blur(5px)' },
+        ], { duration: DURATION.standard, easing: EASING.standard });
+      }
+      return;
+    }
+    // fullscreen (and smooth without a trigger): the classic small slide-in.
+    fade(backdrop, [0, 1], DURATION.fast);
+    animate(dialog, [
+      { opacity: 0, transform: 'translateY(28px) scale(0.98)' },
+      { opacity: 1, transform: 'none' },
+    ], { duration: DURATION.control + 60, easing: EASING.emphasizedIn });
   }
 
   _showNextDialog() {
@@ -1468,7 +2096,10 @@ export class WebRenderer {
     }
     const doc = this.document;
     const host = doc.body ?? this.container;
-    const message = this._alertQueue.shift();
+    const entry = this._alertQueue.shift();
+    const message = typeof entry === 'string' ? entry : entry.message;
+    const origin = typeof entry === 'string' ? this._pendingOrigin : entry.origin;
+    const mode = origin?.transition ?? this.transitionMode;
 
     const backdrop = doc.createElement('div');
     backdrop.className = 'mb-dialog-backdrop';
@@ -1496,13 +2127,12 @@ export class WebRenderer {
     dialog.appendChild(actions);
     backdrop.appendChild(dialog);
     host.appendChild(backdrop);
-    animate(backdrop, [{ opacity: 0 }, { opacity: 1 }], { duration: DURATION.fast + 40 });
-    animate(dialog, [
-      { opacity: 0, transform: 'scale(0.92)' },
-      { opacity: 1, transform: 'none' },
-    ], { duration: DURATION.control + 40, easing: EASING.emphasizedIn });
+    this._alertEnter(dialog, backdrop, origin, mode);
 
     const previousFocus = doc.activeElement;
+    const triggerLabel = mode === 'smooth'
+      ? (origin?.el?.querySelector?.('.mb-label') ?? origin?.el ?? null)
+      : null;
     let closed = false;
     const onKey = (event) => {
       if (event.key === 'Escape' || event.key === 'Enter') {
@@ -1518,10 +2148,17 @@ export class WebRenderer {
       const animation = animate(dialog, [
         { opacity: 1, transform: 'none' },
         { opacity: 0, transform: 'scale(0.96)' },
-      ], { duration: DURATION.fast, easing: EASING.standard });
+      ], { duration: DURATION.standard, easing: EASING.close });
+      fade(backdrop, [1, 0], DURATION.standard);
       const remove = () => { if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop); };
       if (animation) finished(animation).then(remove);
       else remove();
+      if (triggerLabel) {
+        animate(triggerLabel, [
+          { opacity: 0.1, filter: 'blur(5px)' },
+          { opacity: 1, filter: 'blur(0px)' },
+        ], { duration: DURATION.standard, easing: EASING.standard });
+      }
       this.activeDialog = null;
       if (previousFocus && typeof previousFocus.focus === 'function') {
         try { previousFocus.focus(); } catch { /* ignore */ }
@@ -1529,6 +2166,10 @@ export class WebRenderer {
       this._showNextDialog();
     };
     ok.addEventListener('click', close);
+    // Any tap outside the dialog dismisses it, like the scrim of a sheet.
+    backdrop.addEventListener('click', (event) => {
+      if (event.target === backdrop) close();
+    });
     doc.addEventListener('keydown', onKey, true);
     this.activeDialog = { backdrop, dialog, close };
     try { ok.focus(); } catch { /* ignore */ }
@@ -1542,6 +2183,107 @@ export class WebRenderer {
       if (dialog.backdrop?.parentNode) dialog.backdrop.parentNode.removeChild(dialog.backdrop);
       dialog.close?.();
     }
+  }
+
+  // --- snackbar / toast ---------------------------------------------------------------
+
+  _ensureToastHost() {
+    const doc = this.document;
+    if (this._toastHost && this._toastHost.isConnected) {
+      this._positionToastHost();
+      return this._toastHost;
+    }
+    const host = doc.createElement('div');
+    host.className = 'mb-toast-host';
+    host.setAttribute('role', 'status');
+    host.setAttribute('aria-live', 'polite');
+    applyTheme(host, this.currentTheme);
+    (doc.body ?? this.container).appendChild(host);
+    this._toastHost = host;
+    this._positionToastHost();
+    return host;
+  }
+
+  /**
+   * Shows a snackbar that grows and de-blurs in, then shrinks and blurs away.
+   * `onAction` runs when the optional action button is pressed.
+   */
+  showToast(message, { action = null, onAction = null } = {}) {
+    const doc = this.document;
+    const host = this._ensureToastHost();
+    // One toast at a time: an older one leaves immediately.
+    for (const existing of [...host.children]) this._dismissToast(existing, { immediate: true });
+    const toast = doc.createElement('div');
+    toast.className = 'mb-toast';
+    toast.setAttribute('data-mb-toast', '');
+    const text = doc.createElement('span');
+    text.className = 'mb-toast-message';
+    text.textContent = String(message);
+    toast.appendChild(text);
+    let actionButton = null;
+    if (action) {
+      actionButton = doc.createElement('button');
+      actionButton.type = 'button';
+      actionButton.className = 'mb-toast-action';
+      actionButton.textContent = String(action);
+      actionButton.setAttribute('data-mb-toast-action', '');
+      toast.appendChild(actionButton);
+    }
+    host.appendChild(toast);
+    const animation = animate(toast, [
+      { opacity: 0, transform: 'scale(0.9) translateY(10px)', filter: 'blur(8px)' },
+      { opacity: 1, transform: 'none', filter: 'blur(0px)' },
+    ], { duration: DURATION.toast + 80, easing: EASING.emphasizedIn });
+    if (!animation) toast.style.opacity = '1';
+
+    const timer = window.setTimeout(() => this._dismissToast(toast), 3600);
+    toast._mbToastTimer = timer;
+    this._toastTimers.add(timer);
+    if (actionButton) {
+      actionButton.addEventListener('click', () => {
+        this._dismissToast(toast);
+        if (typeof onAction === 'function') {
+          try { onAction(); } catch { /* reported by the runtime */ }
+        }
+      });
+    }
+    return () => this._dismissToast(toast);
+  }
+
+  /** Keeps the snackbar above a bottom navigation bar when one is mounted. */
+  _positionToastHost() {
+    if (!this._toastHost) return;
+    const nav = this.document.querySelector('.mb-window-nav');
+    const height = nav ? Math.round(nav.getBoundingClientRect().height) : 0;
+    this._toastHost.style.bottom = `${24 + height}px`;
+  }
+
+  _dismissToast(toast, { immediate = false } = {}) {
+    if (!toast || toast._mbDismissed) return;
+    toast._mbDismissed = true;
+    if (toast._mbToastTimer) {
+      window.clearTimeout(toast._mbToastTimer);
+      this._toastTimers.delete(toast._mbToastTimer);
+      toast._mbToastTimer = null;
+    }
+    const remove = () => this._removeTransient(toast);
+    if (immediate) {
+      remove();
+      return;
+    }
+    const animation = animate(toast, [
+      { opacity: 1, transform: 'none', filter: 'blur(0px)' },
+      { opacity: 0, transform: 'scale(0.94) translateY(6px)', filter: 'blur(6px)' },
+    ], { duration: DURATION.standard, easing: EASING.close });
+    if (animation) finished(animation).then(remove);
+    else remove();
+  }
+
+  _removeToastHost() {
+    for (const timer of this._toastTimers) window.clearTimeout(timer);
+    this._toastTimers.clear();
+    if (this._toastHost?.parentNode) this._toastHost.parentNode.removeChild(this._toastHost);
+    this._toastHost = null;
   }
 
   /** Shows a persistent error panel with the cause of the failure. */
@@ -1580,8 +2322,13 @@ export class WebRenderer {
     return this.nodeMap.get(node) ?? null;
   }
 
-  /** Removes the mounted tree and all DOM listeners. */
-  destroy() {
+  /** Removes one screen's DOM, listeners and per-screen state. */
+  _teardownTree({ keepRoot = false } = {}) {
+    this._detachCarets();
+    for (const handle of this._sortableHandles) {
+      try { handle.cleanup(); } catch { /* ignore */ }
+    }
+    this._sortableHandles = [];
     for (const { el, type, listener, options } of this.listeners) {
       try { el.removeEventListener(type, listener, options); } catch { /* ignore */ }
     }
@@ -1590,21 +2337,39 @@ export class WebRenderer {
       try { el.removeEventListener(type, listener, options); } catch { /* ignore */ }
     }
     this._bodyListeners = [];
-    this._selectDocListeners = false;
-    this._openSelect = null;
-    if (this.root && typeof this.root.getAnimations === 'function') {
-      for (const animation of this.root.getAnimations()) {
-        try { animation.cancel(); } catch { /* ignore */ }
+    for (const { el, type, listener, options } of this._selectBodyListeners) {
+      try { el.removeEventListener(type, listener, options); } catch { /* ignore */ }
+    }
+    this._selectBodyListeners = [];
+    if (this._openSelect) {
+      const menu = this._openSelect.menu;
+      this._openSelect = null;
+      this._removeTransient(menu);
+    }
+    if (this.root && !keepRoot) {
+      if (typeof this.root.getAnimations === 'function') {
+        for (const animation of this.root.getAnimations({ subtree: true })) {
+          try { animation.cancel(); } catch { /* ignore */ }
+        }
       }
+      this._removeTransient(this.root);
+      this.root = null;
     }
     this.nodeMap.clear();
     this._idNodes.clear();
+  }
+
+  /** Removes the mounted tree, any outgoing screen, toasts and dialogs. */
+  destroy() {
+    this._teardownTree();
+    this._removeToastHost();
     this._closeDialogs();
-    for (const element of this._transient) {
-      if (element?.parentNode) element.parentNode.removeChild(element);
+    if (this._outgoing) {
+      this._removeTransient(this._outgoing.el);
+      this._outgoing = null;
     }
+    for (const element of [...this._transient]) this._removeTransient(element);
     this._transient.clear();
-    if (this.root && this.root.parentNode) this.root.parentNode.removeChild(this.root);
     this.root = null;
     this.callbacks = null;
   }

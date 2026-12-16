@@ -15,6 +15,21 @@ export const UI_PRELUDE = `class UI {
   foreign static log(message)
   foreign static back()
   foreign static canBack()
+  foreign static toast_(message, action)
+
+  // UI.toast(message) shows a snackbar; the optional second argument names a
+  // method on the App that runs when the action is pressed.
+  static toast(message) { toast_(message, null) }
+  static toast(message, action) { toast_(message, action) }
+  static snackbar(message) { toast_(message, null) }
+  static snackbar(message, action) { toast_(message, action) }
+}
+
+class Storage {
+  foreign static set(key, value)
+  foreign static get(key)
+  foreign static remove(key)
+  foreign static clear()
 }
 
 class HTTP {
@@ -221,6 +236,14 @@ export class WrenEngine {
           const value = this.ui.canBack() ? 'true' : 'false';
           return this._writeOutString(outPtr, outCap, value);
         }
+        case 9: this.ui.toast(a, b); return 0;
+        case 10: this.ui.storage.set(a, b, kind); return 0;
+        case 11: {
+          const value = this.ui.storage.get(a);
+          return this._writeOutString(outPtr, outCap, value === null || value === undefined ? '' : String(value));
+        }
+        case 12: this.ui.storage.remove(a); return 0;
+        case 13: this.ui.storage.clear(); return 0;
         default:
           throw new MosaicError(ErrorCodes.UI_API_ERROR, `Unknown UI API operation: ${op}`);
       }

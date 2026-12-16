@@ -1,0 +1,112 @@
+<window title="Kit" transition="smooth">
+  <column spacing="18">
+    <toolbar title="Inbox">
+      <button id="toolbarSearch" variant="text" size="s" icon="search" on-click="showToast"/>
+      <button id="toolbarSettings" variant="text" size="s" icon="settings" to="settings" transition="fullscreen"/>
+    </toolbar>
+
+    <column spacing="8">
+      <text size="26">Command centre</text>
+      <text size="15">The whole component kit on one screen: bundled 0f8 icons, an unbalanced button group, a direction-aware counter, a sortable queue, chat bubbles, a bottom sheet, a bottom nav, toasts, persistence across reloads and all three transition modes.</text>
+      <row spacing="14">
+        <icon name="star"/>
+        <icon name="clock"/>
+        <icon name="send"/>
+        <icon name="folder"/>
+        <icon name="person"/>
+        <icon name="battery_3"/>
+        <icon name="battery_alert" size="20"/>
+      </row>
+    </column>
+
+    <card>
+      <text size="18">Button group</text>
+      <button-group spacing="10">
+        <button id="btnXs" size="xs" variant="text" on-click="bump">XS</button>
+        <button id="btnSmall" size="s" variant="tonal" icon="add" on-click="bump">Small</button>
+        <button id="btnRun" size="m" variant="filled" on-click="bump">Run</button>
+        <button id="btnLarge" size="l" variant="outlined" icon="upload" on-click="bump">Large</button>
+        <button id="btnSelected" size="xl" variant="elevated" icon="star" selected="true" on-click="bump">Selected</button>
+        <button id="btnDisabled" size="m" variant="filled" disabled="true">Disabled</button>
+      </button-group>
+      <row spacing="12">
+        <chip id="chipSaved" icon="favorite" selected="true">Saved</chip>
+        <chip id="chipFlag" icon="flag">Flag</chip>
+      </row>
+    </card>
+
+    <card>
+      <text size="18">Counter</text>
+      <row spacing="14">
+        <text id="counter" bind="counter" size="40">0</text>
+        <button id="increment" size="s" variant="tonal" icon="add" on-click="increment"/>
+        <button id="decrement" size="s" variant="outlined" icon="remove" on-click="decrement"/>
+      </row>
+      <text id="status" bind="status">Ready</text>
+    </card>
+
+    <card>
+      <text size="18">Sortable queue</text>
+      <text size="14">Drag a row, or focus one and press Alt+Up / Alt+Down. The order is bound to state and reported through on-change.</text>
+      <list id="queue" sortable="true" bind="queueOrder" on-change="queueChanged">
+        <list-item value="design" icon="brush">Design review</list-item>
+        <list-item value="budget" icon="data">Budget sheet</list-item>
+        <list-item value="launch" icon="send">Launch notes</list-item>
+        <list-item value="inbox" icon="message">Inbox zero</list-item>
+      </list>
+      <text id="orderText" bind="orderText" size="14">Order: design,budget,launch,inbox</text>
+    </card>
+
+    <card>
+      <text size="18">Chat</text>
+      <chat-bubble side="received" author="Mika" time="09:41">Can you send the launch notes before noon?</chat-bubble>
+      <chat-bubble side="sent" time="09:42">On it — sorting the queue now.</chat-bubble>
+      <chat-bubble side="received" time="09:43">Perfect. I added the photos to the sheet.</chat-bubble>
+      <chat-bubble id="reply" side="sent" time="09:44" bind="reply">Anything else?</chat-bubble>
+      <row spacing="10">
+        <button id="sendReply" size="s" variant="tonal" on-click="sendReply">Send reply</button>
+      </row>
+    </card>
+
+    <card>
+      <text size="18">Notes that survive a reload</text>
+      <input id="note" bind="note" placeholder="Write something to keep"/>
+      <textarea id="draft" bind="draft" caret="smooth" rows="3" placeholder="The gliding caret is opt-in: caret=&quot;smooth&quot;"/>
+      <row spacing="10">
+        <button id="saveNote" variant="filled" icon="protect" on-click="saveNote">Save</button>
+        <button id="restoreNote" variant="outlined" icon="refresh" on-click="restoreNote">Restore</button>
+        <button id="clearNotes" variant="text" icon="delete" on-click="clearNotes">Clear</button>
+      </row>
+      <text id="storageText" bind="storageText" size="14">Stored: (nothing)</text>
+    </card>
+
+    <card>
+      <text size="18">Transitions & alerts</text>
+      <row spacing="10">
+        <button id="openSmooth" icon="continue" on-click="openSmooth" transition="smooth">Smooth</button>
+        <button id="openFullscreen" icon="continue" on-click="openFullscreen" transition="fullscreen">Fullscreen</button>
+        <button id="openInstant" icon="continue" on-click="openInstant" transition="instant">Instant</button>
+      </row>
+      <row spacing="10">
+        <button id="alertHere" variant="tonal" icon="info" on-click="alertHere">Alert from here</button>
+        <button id="toastAction" variant="outlined" icon="message" on-click="toastAction">Toast with action</button>
+        <button id="openSheet" variant="text" on-click="openSheet">Open sheet</button>
+      </row>
+    </card>
+
+    <space height="40"/>
+  </column>
+
+  <bottom-sheet id="sheet" title="Quick actions" bind="sheetOpen" on-change="sheetChanged">
+    <text size="14">A sheet slides up from the bottom. Tap the scrim or press Escape to close it.</text>
+    <button id="sheetSend" variant="filled" icon="send" on-click="sheetSend">Send the queue</button>
+    <button id="sheetFlag" variant="tonal" icon="flag" on-click="sheetFlag">Flag everything</button>
+    <button id="closeSheet" variant="text" on-click="closeSheet">Close</button>
+  </bottom-sheet>
+
+  <bottom-nav id="primaryNav" bind="section" on-change="sectionChanged">
+    <bottom-nav-item id="navHome" value="home" icon="home" label="Home"/>
+    <bottom-nav-item id="navDetails" value="details" icon="folder" label="Details" to="details"/>
+    <bottom-nav-item id="navSettings" value="settings" icon="settings" label="Settings" to="settings" transition="fullscreen"/>
+  </bottom-nav>
+</window>

@@ -178,7 +178,7 @@ test('accepts every Phase 1 component and attribute in valid positions', () => {
   <column padding="10" spacing="6" width="300" height="400">
     <row spacing="4">
       <text size="14" bind="a">hi</text>
-      <button on-click="go" size="14">Go</button>
+      <button on-click="go" size="l">Go</button>
     </row>
     <input bind="name" placeholder="Name" width="200" size="14"/>
     <image src="assets/logo.png" width="32" height="32"/>

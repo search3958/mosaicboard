@@ -1,7 +1,7 @@
 // Motion helpers for the web renderer.
 //
-// Everything the user feels as "smooth" lives here: the container transform
-// between screens, height collapse for show/hide, text crossfades, control
+// Everything the user feels as "smooth" lives here: screen transitions, card
+// expansion for alerts, height collapse for show/hide, text crossfades, control
 // feedback and the small spring pops. All of it uses the Web Animations API so
 // animations can be inspected (`getAnimations()`), cancelled on teardown and
 // skipped when the user prefers reduced motion.
@@ -10,9 +10,11 @@ export const DURATION = Object.freeze({
   fast: 140,
   control: 180,
   standard: 280,
-  transform: 380,
+  transform: 420,
   collapse: 240,
   menu: 200,
+  toast: 220,
+  caret: 90,
 });
 
 export const EASING = Object.freeze({
@@ -20,7 +22,13 @@ export const EASING = Object.freeze({
   emphasizedIn: 'cubic-bezier(0.05, 0.7, 0.1, 1)',
   emphasizedOut: 'cubic-bezier(0.3, 0, 0.8, 0.15)',
   spring: 'cubic-bezier(0.34, 1.4, 0.64, 1)',
+  // Every closing animation uses a soft landing instead of a hard ease-in:
+  // the element decelerates into its resting place (the brief's
+  // cubic-bezier(1, 0, .52, .94)).
+  close: 'cubic-bezier(1, 0, 0.52, 0.94)',
 });
+
+export const TRANSITION_MODES = Object.freeze(['smooth', 'fullscreen', 'instant']);
 
 function mediaQuery() {
   return typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -61,11 +69,6 @@ function onFinish(animation, callback) {
   animation.finished.then(callback).catch(() => {});
 }
 
-function rectOf(element) {
-  const r = element.getBoundingClientRect();
-  return { x: r.x, y: r.y, width: r.width, height: r.height };
-}
-
 function viewport() {
   return {
     width: globalThis.innerWidth ?? 1024,
@@ -73,7 +76,14 @@ function viewport() {
   };
 }
 
-/** A scrim element that darkens what is behind a transformed surface. */
+function clamp(value, min, max) {
+  return Math.min(Math.max(value, min), max);
+}
+
+/**
+ * A scrim between two screens. For `smooth` it carries the depth effect: the
+ * outgoing screen darkens *and* blurs behind the expanding card.
+ */
 export function createScrim(doc) {
   const scrim = doc.createElement('div');
   scrim.className = 'mb-scrim';
@@ -83,105 +93,131 @@ export function createScrim(doc) {
   return scrim;
 }
 
-/**
- * Container transform, opening direction: the new screen starts as the exact
- * rectangle of the pressed button / list item and grows into the full window
- * while the scrim darkens behind it.
- *
- * The geometry is animated through left/top/width/height (not a scale) so the
- * content inside is clipped and re-laid out instead of being squashed.
- */
-export function transformIn(windowEl, { origin, scrim = null } = {}) {
-  if (!windowEl) return null;
-  if (!origin || prefersReducedMotion()) {
-    if (scrim) return fade(scrim, [0, 0.32], DURATION.fast);
-    return fade(windowEl, [0.6, 1], DURATION.fast);
-  }
-  const view = viewport();
-  const from = origin.rect ?? origin;
-  const radius = Math.min(origin.radius ?? 20, 32);
-  const startLeft = Math.max(0, from.x);
-  const startTop = Math.max(0, from.y);
-  const startWidth = Math.max(24, Math.min(from.width, view.width));
-  const startHeight = Math.max(24, Math.min(from.height, view.height));
+/** Insets that crop a full-screen element down to `rect`, in px from each edge. */
+export function cropInsets(rect, view = viewport()) {
+  const width = Math.max(0, Math.min(rect.width, view.width));
+  const height = Math.max(0, Math.min(rect.height, view.height));
+  const left = clamp(rect.x, 0, view.width);
+  const top = clamp(rect.y, 0, view.height);
+  return {
+    top,
+    right: Math.max(0, view.width - (left + width)),
+    bottom: Math.max(0, view.height - (top + height)),
+    left,
+  };
+}
 
-  windowEl.classList.add('mb-transform-running');
-  const windowAnimation = animate(windowEl, [
-    {
-      left: `${startLeft}px`,
-      top: `${startTop}px`,
-      width: `${startWidth}px`,
-      height: `${startHeight}px`,
-      borderRadius: `${radius}px`,
-      boxShadow: '0 18px 48px rgba(0, 0, 0, 0.28)',
-      opacity: 1,
-    },
-    {
-      left: '0px',
-      top: '0px',
-      width: `${view.width}px`,
-      height: `${view.height}px`,
-      borderRadius: '0px',
-      boxShadow: '0 0 0 rgba(0, 0, 0, 0)',
-      opacity: 1,
-    },
-  ], { duration: DURATION.transform, easing: EASING.emphasizedIn });
-
-  const content = windowEl.querySelector('.mb-window-content');
-  if (content) {
-    animate(content, [
-      { opacity: 0.15, transform: 'translateY(6px)' },
-      { opacity: 1, transform: 'none' },
-    ], { duration: DURATION.standard, delay: 120, easing: EASING.standard });
-  }
-  if (scrim) fade(scrim, [0, 0.32], DURATION.standard);
-
-  finished(windowAnimation).then(() => windowEl.classList.remove('mb-transform-running'));
-  return windowAnimation;
+export function insetCss(insets, radius = 0) {
+  const px = (value) => `${Math.round(value)}px`;
+  return `inset(${px(insets.top)} ${px(insets.right)} ${px(insets.bottom)} ${px(insets.left)} round ${Math.round(radius)}px)`;
 }
 
 /**
- * Container transform, closing direction: the current screen shrinks back into
- * the rectangle the user originally pressed. Await it before swapping screens.
+ * Opening half of a screen transition.
+ *
+ * smooth: the new screen is full size and starts clipped to the exact rectangle
+ *   of the pressed button / list row. The clip is resolved (never scaled, so
+ *   nothing is squashed) while the outgoing screen darkens and blurs behind it.
+ * fullscreen: the new screen starts with its horizontal centre on the right
+ *   edge and its left half cropped, then slides to centre while the crop
+ *   resolves; the outgoing screen dims behind it.
+ * instant: nothing is animated (the caller swaps immediately).
+ *
+ * Returns the primary Animation (or null when nothing animated).
  */
-export async function transformOut(windowEl, { origin, scrim = null } = {}) {
-  if (!windowEl) return;
-  if (scrim) fade(scrim, [Number(scrim.style.opacity || 0), 0.32], DURATION.fast);
-  if (!origin || prefersReducedMotion()) {
-    await finished(fade(windowEl, [1, 0], DURATION.fast));
-    return;
-  }
-  const view = viewport();
-  const to = origin.rect ?? origin;
-  const radius = Math.min(origin.radius ?? 20, 32);
+export function enterScreen(windowEl, { mode = 'smooth', origin = null, scrim = null } = {}) {
+  if (!windowEl) return null;
+  if (mode === 'instant') return null;
   windowEl.classList.add('mb-transform-running');
-  const content = windowEl.querySelector('.mb-window-content');
-  const contentAnimation = content
-    ? animate(content, [{ opacity: 1 }, { opacity: 0.1 }], { duration: DURATION.fast, easing: EASING.standard })
-    : null;
-  const windowAnimation = animate(windowEl, [
-    {
-      left: '0px',
-      top: '0px',
-      width: `${view.width}px`,
-      height: `${view.height}px`,
-      borderRadius: '0px',
-    },
-    {
-      left: `${Math.max(0, to.x)}px`,
-      top: `${Math.max(0, to.y)}px`,
-      width: `${Math.max(24, to.width)}px`,
-      height: `${Math.max(24, to.height)}px`,
-      borderRadius: `${radius}px`,
-      opacity: 0.85,
-    },
-  ], { duration: DURATION.standard + 40, easing: EASING.emphasizedOut });
-  if (!windowAnimation) {
-    windowEl.classList.remove('mb-transform-running');
-    await finished(contentAnimation);
+  const done = () => windowEl.classList.remove('mb-transform-running');
+
+  if (!origin || prefersReducedMotion()) {
+    const animation = fade(windowEl, [0.5, 1], DURATION.standard);
+    if (scrim) fade(scrim, [0, 1], DURATION.standard);
+    onFinish(animation, done);
+    if (!animation) done();
+    return animation;
+  }
+
+  const view = viewport();
+  const rect = origin.rect ?? origin;
+  const radius = Math.min(origin.radius ?? 20, 28);
+  const windowsAbove = windowEl._mbLayerAbove ?? null;
+
+  let animation;
+  if (mode === 'fullscreen') {
+    animation = animate(windowEl, [
+      { transform: 'translateX(50%)', clipPath: 'inset(0px 0px 0px 50%)' },
+      { transform: 'translateX(0%)', clipPath: 'inset(0px 0px 0px 0%)' },
+    ], { duration: DURATION.transform, easing: EASING.emphasizedIn });
+    if (windowsAbove) {
+      animate(windowsAbove, [{ filter: 'brightness(1)' }, { filter: 'brightness(0.72)' }], {
+        duration: DURATION.transform, easing: EASING.standard,
+      });
+    }
+  } else {
+    const insets = cropInsets(rect, view);
+    animation = animate(windowEl, [
+      { clipPath: insetCss(insets, radius), opacity: 0.35 },
+      { clipPath: insetCss({ top: 0, right: 0, bottom: 0, left: 0 }, 0), opacity: 1 },
+    ], { duration: DURATION.transform + 40, easing: EASING.emphasizedIn });
+    const content = windowEl.querySelector('.mb-window-content');
+    if (content) {
+      animate(content, [
+        { opacity: 0.3, filter: 'blur(3px)' },
+        { opacity: 1, filter: 'blur(0px)' },
+      ], { duration: DURATION.standard, delay: 70, easing: EASING.standard });
+    }
+    if (scrim) {
+      animate(scrim, [
+        { opacity: 0, backdropFilter: 'blur(0px)' },
+        { opacity: 1, backdropFilter: 'blur(6px)' },
+      ], { duration: DURATION.transform, easing: EASING.standard });
+    }
+  }
+  onFinish(animation, done);
+  if (!animation) done();
+  return animation;
+}
+
+/**
+ * Closing half of a screen transition. The outgoing screen is still mounted
+ * above the incoming one while this plays; the caller removes it afterwards.
+ */
+export async function leaveScreen(windowEl, { mode = 'smooth', origin = null, scrim = null } = {}) {
+  if (!windowEl || mode === 'instant') return;
+  if (prefersReducedMotion()) {
+    fade(windowEl, [1, 0], DURATION.fast);
+    if (scrim) fade(scrim, [1, 0], DURATION.fast);
     return;
   }
-  await finished(windowAnimation);
+  windowEl.classList.add('mb-transform-running');
+  const view = viewport();
+  let animation;
+  if (mode === 'fullscreen') {
+    animation = animate(windowEl, [
+      { transform: 'translateX(0%)', clipPath: 'inset(0px 0px 0px 0%)' },
+      { transform: 'translateX(50%)', clipPath: 'inset(0px 0px 0px 50%)' },
+    ], { duration: DURATION.standard + 40, easing: EASING.close });
+  } else if (origin) {
+    const insets = cropInsets(origin.rect ?? origin, view);
+    const radius = Math.min(origin.radius ?? 20, 28);
+    animation = animate(windowEl, [
+      { clipPath: insetCss({ top: 0, right: 0, bottom: 0, left: 0 }, 0), opacity: 1 },
+      { clipPath: insetCss(insets, radius), opacity: 0.6 },
+    ], { duration: DURATION.standard + 40, easing: EASING.close });
+  } else {
+    animation = fade(windowEl, [1, 0], DURATION.standard);
+  }
+  if (scrim) {
+    // The closing half starts from the dimmed + blurred state the opening half
+    // ended in, then resolves it away.
+    animate(scrim, [
+      { opacity: 1, backdropFilter: 'blur(6px)' },
+      { opacity: 0, backdropFilter: 'blur(0px)' },
+    ], { duration: DURATION.standard, easing: EASING.close });
+  }
+  await finished(animation);
   windowEl.classList.remove('mb-transform-running');
 }
 
@@ -198,21 +234,82 @@ export function fade(element, [from, to], duration = DURATION.fast) {
   });
 }
 
+const NUMBER_TEXT = /^-?\d+(?:\.\d+)?$/;
+
 /**
- * Swaps text in place with a short fade-and-rise, so a value that changes never
- * snaps. `host` keeps holding only the new text (no ghost nodes), which keeps
- * the DOM readable for tests and assistive technology.
+ * Direction of a numeric text change: 1 when the number grew, -1 when it
+ * shrank, 0 when the text is not a plain number (or did not change).
  */
-export function fadeTextChange(host, apply, { duration = DURATION.fast + 40 } = {}) {
-  if (!host) {
-    apply();
+export function numericDirection(previous, next) {
+  const before = String(previous ?? '').trim();
+  const after = String(next ?? '').trim();
+  if (before === after) return 0;
+  if (!NUMBER_TEXT.test(before) || !NUMBER_TEXT.test(after)) return 0;
+  const a = Number(before);
+  const b = Number(after);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
+  if (b > a) return 1;
+  if (b < a) return -1;
+  return 0;
+}
+
+/**
+ * Changes text in place. Numbers roll: a value that grew rises from below, a
+ * value that shrank drops from above; anything else cross-fades.
+ *
+ * The outgoing copy lives in a separate, aria-hidden ghost layer positioned
+ * over the host, so `host.textContent` is always exactly the new value (tests
+ * and assistive technology never see a doubled string).
+ */
+export function changeText(host, nextText, { previous = null, duration = DURATION.fast + 40 } = {}) {
+  if (!host) return null;
+  const next = String(nextText ?? '');
+  const before = previous ?? host.textContent ?? '';
+  if (before === next) {
+    host.textContent = next;
     return null;
   }
-  apply();
-  return animate(host, [
-    { opacity: 0.15, transform: 'translateY(3px)' },
-    { opacity: 1, transform: 'none' },
+  const direction = numericDirection(before, next);
+  host.textContent = next;
+  if (prefersReducedMotion() || direction === 0) {
+    return animate(host, [
+      { opacity: 0.2 },
+      { opacity: 1 },
+    ], { duration, easing: EASING.standard });
+  }
+
+  const doc = host.ownerDocument;
+  const ghost = doc.createElement('span');
+  ghost.className = `mb-text-ghost mb-text-ghost-${direction > 0 ? 'up' : 'down'}`;
+  ghost.dataset.mbTextAnim = direction > 0 ? 'up' : 'down';
+  ghost.textContent = before;
+  ghost.setAttribute('aria-hidden', 'true');
+  const computed = globalThis.getComputedStyle(host);
+  ghost.style.font = computed.font;
+  ghost.style.letterSpacing = computed.letterSpacing;
+  ghost.style.lineHeight = computed.lineHeight;
+  ghost.style.color = computed.color;
+  ghost.style.position = 'fixed';
+  const rect = host.getBoundingClientRect();
+  ghost.style.left = `${rect.left}px`;
+  ghost.style.top = `${rect.top}px`;
+  ghost.style.display = 'inline-block';
+  host.parentNode.appendChild(ghost);
+
+  const distance = Math.max(8, Math.min(18, rect.height * 0.6));
+  const travel = direction > 0 ? distance : -distance;
+  const incoming = animate(host, [
+    { opacity: 0, transform: `translateY(${-travel}px)` },
+    { opacity: 1, transform: 'translateY(0)' },
   ], { duration, easing: EASING.standard });
+  const outgoing = animate(ghost, [
+    { opacity: 1, transform: 'translateY(0)' },
+    { opacity: 0, transform: `translateY(${travel}px)` },
+  ], { duration, easing: EASING.standard });
+  const cleanup = () => ghost.remove();
+  if (!incoming && !outgoing) cleanup();
+  else Promise.all([finished(incoming), finished(outgoing)]).then(cleanup);
+  return incoming;
 }
 
 function measureHeight(element) {
@@ -235,9 +332,9 @@ function cancelVisibilityAnimation(element) {
 }
 
 /**
- * Reveals an element by animating its height from 0 and fading its content in.
- * `content` is faded separately when provided (e.g. an accordion body wrapper).
- * Calling it again while a hide is still running cancels that hide.
+ * Reveals an element by animating its height from 0 while its content fades in
+ * and de-blurs. `content` is faded separately when provided (e.g. an accordion
+ * body wrapper). Calling it again while a hide is still running cancels it.
  */
 export function expand(element, { content = null, duration = DURATION.collapse } = {}) {
   if (!element) return null;
@@ -253,9 +350,9 @@ export function expand(element, { content = null, duration = DURATION.collapse }
   ], { duration, easing: EASING.emphasizedIn });
   if (content) {
     animate(content, [
-      { opacity: 0, transform: 'translateY(-4px)' },
-      { opacity: 1, transform: 'none' },
-    ], { duration, delay: 40, easing: EASING.standard });
+      { opacity: 0, filter: 'blur(4px)', transform: 'translateY(-4px)' },
+      { opacity: 1, filter: 'blur(0px)', transform: 'none' },
+    ], { duration, delay: 30, easing: EASING.standard });
   }
   element._mbVisibilityAnimation = animation;
   onFinish(animation, () => {
@@ -267,7 +364,10 @@ export function expand(element, { content = null, duration = DURATION.collapse }
   return animation;
 }
 
-/** Collapses an element's height to 0 and hides it once the animation is done. */
+/**
+ * Collapses an element's height to 0 while its content fades out and blurs,
+ * then hides it. Closing uses the soft `close` easing, not a hard ease-in.
+ */
 export function collapse(element, { content = null, duration = DURATION.collapse } = {}) {
   if (!element) return null;
   cancelVisibilityAnimation(element);
@@ -280,9 +380,12 @@ export function collapse(element, { content = null, duration = DURATION.collapse
   const animation = animate(element, [
     { height: `${height}px` },
     { height: '0px' },
-  ], { duration, easing: EASING.emphasizedOut });
+  ], { duration, easing: EASING.close });
   if (content) {
-    animate(content, [{ opacity: 1 }, { opacity: 0 }], { duration: DURATION.fast, easing: EASING.standard });
+    animate(content, [
+      { opacity: 1, filter: 'blur(0px)' },
+      { opacity: 0, filter: 'blur(4px)' },
+    ], { duration: DURATION.fast, easing: EASING.standard });
   }
   element._mbVisibilityAnimation = animation;
   onFinish(animation, () => {
@@ -304,35 +407,11 @@ export function pop(element, { from = 0.72, duration = DURATION.control } = {}) 
   ], { duration: duration + 60, easing: EASING.spring });
 }
 
-/** Expands a ripple circle from the pointer position inside `element`. */
-export function ripple(element, event, { color = 'currentColor' } = {}) {
-  if (!element || prefersReducedMotion()) return null;
-  const doc = element.ownerDocument;
-  const rect = element.getBoundingClientRect();
-  const size = Math.max(rect.width, rect.height) * 1.4;
-  const x = event && typeof event.clientX === 'number' && event.clientX > 0
-    ? event.clientX - rect.left
-    : rect.width / 2;
-  const y = event && typeof event.clientY === 'number' && event.clientY > 0
-    ? event.clientY - rect.top
-    : rect.height / 2;
-  const dot = doc.createElement('span');
-  dot.className = 'mb-ripple';
-  dot.style.width = `${size}px`;
-  dot.style.height = `${size}px`;
-  dot.style.left = `${x - size / 2}px`;
-  dot.style.top = `${y - size / 2}px`;
-  dot.style.background = color;
-  element.appendChild(dot);
-  const animation = animate(dot, [
-    { transform: 'scale(0)', opacity: 0.22 },
-    { transform: 'scale(1)', opacity: 0 },
-  ], { duration: 460, easing: EASING.standard });
-  finished(animation).then(() => dot.remove());
-  return animation;
-}
-
-/** Animates a check mark path (stroke-dashoffset) when a checkbox turns on. */
+/**
+ * Animates a check mark path (stroke-dashoffset) when a checkbox turns on.
+ * This is the only writer of the dash offset while a checkbox animates: the
+ * stylesheet keeps a static final state, so the mark cannot draw twice.
+ */
 export function drawCheck(pathElement, duration = 220) {
   if (!pathElement) return null;
   let length = 24;
@@ -340,6 +419,11 @@ export function drawCheck(pathElement, duration = 220) {
     length = pathElement.getTotalLength() || 24;
   } catch {
     length = 24;
+  }
+  const previous = pathElement._mbCheckAnimation;
+  if (previous) {
+    pathElement._mbCheckAnimation = null;
+    try { previous.cancel(); } catch { /* ignore */ }
   }
   pathElement.style.strokeDasharray = `${length}`;
   pathElement.style.strokeDashoffset = `${length}`;
@@ -351,9 +435,14 @@ export function drawCheck(pathElement, duration = 220) {
     pathElement.style.strokeDashoffset = '0';
     return null;
   }
+  pathElement._mbCheckAnimation = animation;
   // WAAPI does not keep the final value (fill: none), so the drawn state is
   // written in CSS once the animation is over.
-  onFinish(animation, () => { pathElement.style.strokeDashoffset = '0'; });
+  onFinish(animation, () => {
+    if (pathElement._mbCheckAnimation !== animation) return;
+    pathElement._mbCheckAnimation = null;
+    pathElement.style.strokeDashoffset = '0';
+  });
   return animation;
 }
 
@@ -368,5 +457,3 @@ export function stagger(elements, apply, { step = 40, duration = DURATION.contro
     ], { duration, delay: index * step, easing: EASING.spring });
   });
 }
-
-export { rectOf };

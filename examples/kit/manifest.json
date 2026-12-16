@@ -1,0 +1,17 @@
+{
+  "name": "Kit",
+  "version": "1.0.0",
+  "description": "Every mosaicboard component and motion mode: icons, sortable list, chat, sheet, bottom nav, toast, storage and three transitions",
+  "entry": {
+    "ui": "app/main.ui",
+    "wren": "app/main.wren"
+  },
+  "screens": {
+    "details": "app/details.ui",
+    "settings": "app/settings.ui"
+  },
+  "transition": "smooth",
+  "runtime": {
+    "logLevel": "info"
+  }
+}
