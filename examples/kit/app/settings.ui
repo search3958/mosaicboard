@@ -1,15 +1,15 @@
-<window title="Settings" back="auto">
+<window title="@string/settings.title" back="auto">
   <scroll padding="20" spacing="16">
     <card>
-      <text size="20">Settings</text>
-      <text size="15">Reached with an instant transition from the details screen, or a fullscreen one from the main toolbar and bottom nav.</text>
+      <text size="20">@string/settings.title</text>
+      <text size="15">@string/settings.description</text>
     </card>
 
-    <text id="settingsStatus" bind="settingsStatus">Ready</text>
+    <text id="settingsStatus" bind="settingsStatus">@string/settings.ready</text>
 
     <row spacing="10">
-      <button id="settingsBack" variant="tonal" on-click="goBack">Back</button>
-      <button id="settingsClear" variant="text" icon="delete" on-click="clearNotes">Clear saved notes</button>
+      <button id="settingsBack" variant="tonal" on-click="goBack">@string/settings.back</button>
+      <button id="settingsClear" variant="text" icon="delete" on-click="clearNotes">@string/settings.clear</button>
     </row>
   </scroll>
 </window>

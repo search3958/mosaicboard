@@ -8,7 +8,7 @@
         <row>
             <button id="toggle" on-click="toggleDetails">Toggle details</button>
             <button id="notify" variant="tonal" on-click="notify">Alert</button>
-            <button id="openSettings" variant="outlined" on-click="openSettings">Settings</button>
+            <button id="openSettings" variant="tonal" on-click="openSettings">Settings</button>
         </row>
         <column id="details" spacing="4">
             <text>This column is shown or hidden with UI.show / UI.hide.</text>

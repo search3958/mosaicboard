@@ -11,7 +11,8 @@ UI とロジックを完全に分離し、UI ツリーをネイティブな UI �
 - イベント管理（一意性、未定義ハンドラ検出、Wren 実行エラー報告、画面切替・埋め込み破棄時の解除）
 - Web Renderer（DOM 生成、部分更新、**全画面ウィンドウ**、**Material 3 Expressive**、**アプリ内モーダルダイアログ**）
 - **ブランドカラー 1 色から派生する配色**（`#449966` が既定。`manifest.json` / `<window primary>` で変更）
-- **画面遷移モード 3 種**（`smooth` = 押した矩形からのアスペクト比を保つクロップ拡大＋背景の暗転・ブラー、`fullscreen` = 左右中央が画面右端から始まる HarmonyOS 風クロップスライド、`instant` = 即時）
+- **画面遷移モード 3 種**（`smooth` = 押した要素の中心・長辺スケール＋クロップから全画面へ、背景は `scale(0.94)` ＋暗転、戻りは同じタイムラインで逆再生＆スクロール位置復元、`fullscreen` = 新画面は右端から左 50% クロップ解除、旧画面は左へ 50vw スライド＋暗転、`instant` = 即時。戻るときもモードを維持）
+- **リソースベースの多言語対応**（`manifest.json` の `locales` / `defaultLocale`、言語別 JSON、UI の `@string/key`、Wren の `I18n.locale` / `I18n.setLocale` / `I18n.t` / `I18n.has`、ブラウザ言語の自動選択とライブ切替）
 - **ボトムシート**、**ボトムナビゲーションバー**、**ツールバー**、**チャットバブル**、**並び替え可能リスト**、**不揃いボタングループ**、**スナックバー / トースト**（アクション付き）、**0f8 アイコン 100 種のローカル同梱**
 - **Wren からの永続保存**（`Storage.set/get/remove/clear`、アプリごとの名前空間で `localStorage` に保存）
 - **数値テキストの方向付きフェード**（増加は下から上、減少は上から下）、テキストのクロスフェード、show/hide の高さ＋ブラー
@@ -20,7 +21,7 @@ UI とロジックを完全に分離し、UI ツリーをネイティブな UI �
 - **画面遷移の履歴管理**（`UI.navigate` / `UI.back` / `UI.canBack`）
 - **Android XML の主要コンポーネントに対応する UI 要素群**（下記一覧）
 - **Wren からの非同期 HTTP リクエスト**（`HTTP.get`、コールバック連携、エラー通知）
-- ファイル名・行・列・要素・原因付きのエラー報告とレベル付きログ
+- ファイル名・行・列・要素・原因付きのエラー報告（画面には約 20 文字の即時エラートースト、詳細はコンソールログ）とレベル付きログ
 
 ![Kit example](docs/screenshots/kit.png)
 
@@ -55,14 +56,14 @@ http://127.0.0.1:8080/web/?app=../examples/errors/runtime-error/manifest.json
 
 | Example | 内容 |
 |---|---|
-| `kit` | **大型拡張の総合ショーケース**：ツールバー / アイコン / 不揃いボタングループ / 方向付き数値カウンター / ドラッグ＆キーボードで並び替えるキュー / チャットバブル / ボトムシート / ボトムナビ / トースト（アクション付き）/ `Storage` による永続化 / 遷移モード 3 種（起点ボタンごとに指定）/ アラートのクロップ拡大とスライドイン / 光学カーソル（`caret="smooth"`） |
-| `expressive` | **Material 3 Expressive の総合ショーケース**：タブ / リスト / アコーディオン / サイドバー / 拡張 FAB / 独自プルダウン / 写真付きカード / 独自チェック・ラジオ・スイッチ、スムーズ遷移とヘッダー戻る、show/hide・テキストフェード |
+| `kit` | **大型拡張の総合ショーケース**：ツールバー / アイコン / 不揃いボタングループ（tonal 中心）/ 方向付き数値カウンター / ドラッグ＆キーボードで並び替えるキュー / チャットバブル / ボトムシート / ボトムナビ / トースト（アクション付き）/ `Storage` による永続化 / 遷移モード 3 種（起点ボタンごとに指定）/ アラートの移動＋拡大 / **リソースベースの多言語対応（英語 / 日本語、ブラウザ言語で自動選択しプルダウンで即時切替）** / 光学カーソル（`caret="smooth"`） |
+| `expressive` | **Material 3 Expressive の総合ショーケース**：タブ / リスト / アコーディオン / サイドバー / 拡張 FAB / M3 強化プルダウン / 写真付きカード / 独自チェック・ラジオ・スイッチ、スムーズ遷移（移動＋長辺スケール＋クロップ）とヘッダー戻る、show/hide・テキストフェード |
 | `brand-theme` | `manifest.json` の `theme.primary`（`#B24A00`）だけで全トーンが決まる配色のデモ |
 | `counter` | カウンター、入力同期、クリックイベントの最小構成 |
 | `components` | 全コンポーネントを実際に触って試せるショーケース（レイアウト・入力・選択・スライダー・進捗・グリッド・フレーム・スクロール・表示切替） |
 | `navigation` | 複数画面の遷移、`UI.back()` / `UI.canBack()` の履歴、**`<embed>` によるウィンドウ埋め込み**と共有状態 |
 | `dialog` | `UI.alert` の独自モーダルダイアログ（OK ボタン / Enter / Escape、連続アラートのキュー） |
-| `http-time` | `HTTP.get` でローカル擬似時間 API と公開時間 API から現在時刻を取得・表示 |
+| `http-time` | `HTTP.get` でローカル擬似時間 API と公開時間 API から現在時刻を取得・表示。読み込み中はカードの上に**横長の不確定ループ**（`<progress variant="linear"/>`）を表示 |
 | `showcase` | 画像・show/hide・alert・log・画面遷移の基本ショーケース |
 | `errors/*` | 構文エラー・未定義ハンドラ・実行時エラーの表示確認用 |
 
@@ -74,7 +75,8 @@ MyApplication/
 │   ├── main.ui          # 画面構造（UI 言語）
 │   ├── main.wren        # ロジック（Wren）
 │   └── assets/          # 画像など静的ファイル
-└── manifest.json        # アプリ名・エントリーポイント・画面一覧・ランタイム設定・テーマのみ
+├── locales/             # 任意: 言語別の文字列リソース（ja.json / en.json など）
+└── manifest.json        # アプリ名・エントリーポイント・画面一覧・ランタイム設定・テーマ・言語設定のみ
 ```
 
 このリポジトリの構成:
@@ -87,6 +89,7 @@ core/                   # プラットフォーム非依存 JS コア（DOM 非�
   events.js             # イベント表（一意性・解除。要素オブジェクト単位で管理）
   http.js               # Wren HTTP.get 用の最小 fetch クライアント
   storage.js            # Storage API。localStorage（アプリ別名前空間）/ メモリのバックエンド
+  i18n.js               # リソースベースの多言語カタログ（@string/key 展開・ロケール検出・フォールバック）
   icons.js              # 同梱 0f8 アイコン名の一覧（validator 用、自動生成）
   wren-engine.js        # Wren VM (wasm) とのブリッジ
   runtime.js            # 読み込み・起動・状態・イベント・画面遷移・埋め込み・Renderer 接続
@@ -97,7 +100,7 @@ renderer/web/
   motion.js             # Web Animations API による遷移・クロップ・展開・フェード
   caret.js              # caret="smooth" の光学カーソル（ミラー計測、IME 中は無効化）
 wren/
-  bridge.c              # C ブリッジ（UI/HTTP foreign メソッド、mb_wren_* エクスポート）
+  bridge.c              # C ブリッジ（UI/Storage/HTTP/I18n foreign メソッド、mb_wren_* エクスポート）
   build.sh              # wasi-sdk による wasm ビルド
   vendor/wren/          # 公式 Wren 0.4.0 ソース（MIT、無改変）
   dist/mosaicboard-wren.wasm  # ビルド済み wasm（同梱）
@@ -106,6 +109,7 @@ web/
   icons.css             # 0f8 アイコン 100 種（mask 画像、オフライン同梱、自動生成）
 examples/
   kit/ expressive/ brand-theme/ counter/ components/ navigation/ dialog/ http-time/ showcase/
+  kit/locales/          # en.json / ja.json（多言語デモ用の文字列リソース）
   errors/               # エラー表示確認用（構文・未定義ハンドラ・実行時）
 tests/                  # Node 単体テスト、Playwright ブラウザ確認スクリプト
 docs/
@@ -138,7 +142,7 @@ tools/sync-icons.mjs    # 0f8 icons.css から core/icons.js と web/icons.css �
 |---|---|---|---|
 | `window` | コンテナ（ルート専用） | `title`, `primary`, `back`, `transition` | Web では標準で全画面。`primary` はこの画面だけのブランドカラー、`back` は `auto`（既定）/ `true` / `false`、`transition` はこの画面の既定遷移モード |
 | `column` / `row` | コンテナ | `id`, `width`, `height`, `padding`, `spacing` | 縦 / 横配置 |
-| `scroll` | コンテナ | `id`, `width`, `height`, `padding`, `spacing` | ScrollView。はみ出しをスクロール |
+| `scroll` | コンテナ | `id`, `width`, `height`, `padding`, `spacing` | ScrollView。はみ出しをスクロール。画面直下に置いた場合は `.mb-window-content` の余白を共有し、二重の padding にしない |
 | `frame` | コンテナ | `id`, `width`, `height`, `padding` | FrameLayout。子要素を重ねて配置 |
 | `card` | コンテナ | `id`, `width`, `height`, `padding`, `spacing` | CardView。直下に `image` を置くと**写真付きカード**（画像が端まで広がる） |
 | `grid` | コンテナ | `id`, `width`, `height`, `padding`, `spacing`, `columns` | GridLayout。`columns` は正の整数（列数） |
@@ -161,7 +165,7 @@ tools/sync-icons.mjs    # 0f8 icons.css から core/icons.js と web/icons.css �
 | `slider` | リーフ | `id`, `bind`, `value`, `min`, `max`, `step`, `width`, `height`, `on-change` | SeekBar / Slider（数値バインディング） |
 | `select` | コンテナ | `id`, `bind`, `size`, `width`, `height`, `on-change` | **独自 DOM のプルダウン**（M3 メニュー・キーボード操作）。子は `option` のみ |
 | `option` | リーフ（テキスト可） | `value`（必須）, `selected` | `select` 専用 |
-| `progress` | リーフ | `id`, `bind`, `value`, `max`, `indeterminate`, `width`, `height` | 数値進捗バー / 不確定スピナー |
+| `progress` | リーフ | `id`, `bind`, `value`, `max`, `indeterminate`, `variant`, `width`, `height` | 数値進捗バー / 不確定表示。`indeterminate="true"` で回転スピナー、`variant="linear"` で横長バー（`indeterminate="true"` または `value` 未指定で不確定ループ）。スピナーは SVG の `stroke-dasharray` が伸縮するスネーク／バーは左右にループする |
 | `list` | コンテナ | `id`, `bind`, `sortable`, `on-change`, `width`, `height`, `padding` | 連結リスト。子は `list-item` のみ。`sortable="true"` で**並び替え**（ドラッグ / Alt+↑↓）。順序は `bind` の文字列（カンマ区切りの行キー）に反映され、`on-change` も呼ばれる |
 | `list-item` | コンテナ（テキスト可） | `id`, `bind`, `value`, `icon`, `on-click`, `to`, `toggle`, `transition`, `size`, `width`, `height` | 行そのものがボタン・遷移起点・トグルになる。`value` は並び替えの行キー。子要素は右端の trailing に並ぶ |
 | `accordion` | コンテナ | `id`, `width`, `height`, `padding` | 子は `accordion-item` のみ |
@@ -175,7 +179,7 @@ tools/sync-icons.mjs    # 0f8 icons.css から core/icons.js と web/icons.css �
 | `bottom-sheet` | コンテナ | `id`, `bind`, `open`, `title`, `width`, `padding`, `spacing`, `on-change` | 下からスライドするシート。`window` 直下に置くと画面全体のオーバーレイになる。外側タップ / Escape / `UI.hide` で閉じる |
 | `bottom-nav` | コンテナ | `id`, `bind`, `width`, `on-change` | 子は `bottom-nav-item` のみ。`window` 直下に置くと下部に固定される。選択値は文字列で `bind` に反映 |
 | `bottom-nav-item` | リーフ（テキスト可） | `id`, `value`（必須）, `label`（必須）, `icon`, `to`, `on-click`, `transition` | 下部ナビの項目。`to` で画面遷移、`icon="..."` でアイコン |
-| `chat-bubble` | コンテナ（テキスト可） | `id`, `bind`, `side`, `time`, `author`, `width` | 送受信の吹き出し。`side="sent|received"`（既定 received）、`time` / `author` は補助情報、子要素は添付（画像など） |
+| `chat-bubble` | コンテナ（テキスト可） | `id`, `bind`, `side`, `time`, `author`, `width` | 送受信の吹き出し。`side="sent|received"`（既定 received）。受信は Primary Container、送信は Primary（文字は on-primary）、影なし。`time` / `author` は補助情報、子要素は添付（画像など） |
 
 - 寸法（`width`/`height`/`padding`/`spacing`/`size`）は非負の数値（px 相当）。CSS 相当の装飾属性は持ちません（**角丸・色・影を指定する属性は意図的に用意していません**）。
 - `button` の `size` だけは px ではなく M3 Expressive のサイズトークン（`xs`…`xl`）です。`text`/`badge`/`icon` の `size` は従来どおり px（`icon` は 1em 基準のアイコンサイズ）。
@@ -186,6 +190,7 @@ tools/sync-icons.mjs    # 0f8 icons.css から core/icons.js と web/icons.css �
 - イベント属性は `on-click`（`button` / `chip` / `list-item` / `fab` / `fab-action` / `bottom-nav-item`）と `on-change`（入力系・タブ・アコーディオン・サイドバー・ボトムシート・ボトムナビ・並び替えリスト）。ハンドラは `App` クラスのメソッド名を指定します。
 - ルートは `<window>` 1 つ。`id` の重複、未定義コンポーネント、未定義属性、リーフへの子要素、コンテナへの直接テキストはすべてエラーです（黙って無視しません）。
 - コメント `<!-- … -->`、基本エンティティ（`&amp;` 等）、シングル/ダブルクォート属性に対応。
+- テキストや文字列属性には `@string/key` を書くと、`manifest.json` の言語リソースから現在ロケールの文字列に展開されます（例: `<text>@string/hello</text>`、`placeholder="@string/name"`、`title="@string/title"`）。文中に埋め込むこともできます（`Hi @string/name!`）。詳細は「多言語対応（i18n）」節。
 
 ## テーマ（ブランドカラー）
 
@@ -202,9 +207,9 @@ tools/sync-icons.mjs    # 0f8 icons.css から core/icons.js と web/icons.css �
 - アプリ全体の色は `manifest.json` の `theme.primary` で指定します（未指定なら `#449966`）。
 - 画面単位で変えたいときは `<window primary="#3A6DF0">` を書きます。この画面のトーンだけが切り替わり、他の画面は `theme.primary` のままです。
 - 導出されるトークン: `primary` / `on-primary` / `primary-hover` / `primary-container` / `on-primary-container` / `surface` / `surface-container-*` / `background` / `on-surface` / `on-surface-variant` / `outline` / `outline-variant` / `error` など。CSS 変数（`--mb-*`）として要素に適用されます。
-- **Primary は主役にだけ使います**：塗りのボタン、選択中のタブ、チェック済みのコントロール、FAB、フォーカスリング。補助的な操作は `variant="tonal"` / `outlined` / `text` や `chip` を使い、補助テキスト・アイコンは無彩色（`#5F5F5F` / `#6E6E6E`）のままにします。
-- 角丸は M3 と M2 の中間（カード 20px、リスト / アコーディオン / ツールバー 16px、メニュー 14px、ダイアログ / シート 24px、ボタン・チップはピル）。入力欄とプルダウンは **Material 2 風**の塗り＋下線（角丸 4px・下端 1px、フォーカスで下線が Primary に）。
-- 枠線は最小限です。カード・リスト・アコーディオン・メニュー・ツールバーは**外枠を持たず**、サーフェス色の差・影・余白で整理します（行間のヘアラインだけ残します）。グラデーションやガラス風の装飾、リップルは使いません。
+- **Primary は主役にだけ使います**：塗りのボタン、選択中のタブ、チェック済みのコントロール、FAB、フォーカスリング。補助的な操作は `variant="tonal"` を中心に使い（Example 全体で tonal を多用し、`outlined` は使っていません）、補助テキスト・アイコンは無彩色（`#5F5F5F` / `#6E6E6E`）のままにします。
+- 角丸は M3 と M2 の中間（カード 20px、リスト / アコーディオン / ツールバー 16px、**メニュー 20px**、ダイアログ / シート 24px、ボタン・チップはピル）。入力欄とプルダウンは **Material 2 風**の塗り＋下線（角丸 4px・下端 1px、フォーカスで下線が Primary に）。
+- 枠線は最小限です。カード・リスト・アコーディオン・メニュー・ツールバーは**外枠を持たず**、サーフェス色の差・影・余白で整理します（行間のヘアラインだけ残します）。カードの影は `--mb-shadow-card`（広くて薄い 2 層、α 0.04 / 0.025）に抑えます。チャットバブルは影なし。グラデーションやガラス風の装飾、リップルは使いません。
 
 ## モーション
 
@@ -217,12 +222,14 @@ tools/sync-icons.mjs    # 0f8 icons.css から core/icons.js と web/icons.css �
 
 | モード | 画面遷移 | アラート |
 |---|---|---|
-| `smooth`（既定） | **旧画面と新画面を同時に表示**したまま、新画面を押されたボタン / 行の矩形にアスペクト比を変えずクロップ（`clip-path: inset(...)`）し、そのクロップを解きながら全画面へ。背後は暗転＋`backdrop-filter: blur()` で少しボケる。戻ると逆再生 | ダイアログが押されたボタンの矩形からクロップ拡大。**起点ボタンのラベルはブラーしながら消え**、アラートの内容（タイトル・本文・操作）がブラーしながら現れる。閉じるとラベルが戻る |
-| `fullscreen` | 新画面の**左右中央が画面の右端**に来る位置から、**左半分をクロップした状態**でスタートし、中央へ移動しながらクロップを 0% に解く（HarmonyOS 風）。旧画面は少し暗くなる。戻ると逆再生 | 従来どおり**下からの小さなスライドイン**（`translateY(28px)` + フェード） |
+| `smooth`（既定） | **旧画面と新画面を同時に表示**。新画面は押されたボタン / 行の**中心へ移動**し、**長辺に合わせた等倍率スケール**（`scale = 長辺(要素) / 長辺(画面)`、アスペクト比維持）＋その矩形へのクロップ（`clip-path: inset(...)`）から、スケール・位置・クロップを同時に解いて全画面へ。**旧画面は `scale(0.94)` に縮小＋暗転**（ブラーなし）。新画面の内容は**変形と同一フレームで**ブラー＋フェードイン（delay 0・fill both）。戻ると全レイヤーが同じタイムライン・イージングで逆再生し、背景は 0.94＋暗転から復帰。画面ごとのスクロール位置は履歴に保存し、戻り時に復元 | ダイアログ自身がトリガー要素の**中心へ移動＋長辺スケール＋クロップ**から拡大（画面上の位置移動と拡大がはっきり見える）。ダイアログの内容は delay 0 でブラー＋フェード。背後画面は縮小しない（暗転のみ、ブラーなし）。閉じると押した要素へ縮小して戻る |
+| `fullscreen` | 新画面の**左右中央が画面の右端**に来る位置から、**左半分をクロップした状態**でスタートし、中央へ移動しながらクロップを 0% に解く（HarmonyOS 風）。**旧画面は左へ 50vw スライド**しつつ暗転（`translateX(-50%)` + `brightness(0.72)`）。戻ると旧画面（子）が右へ抜け、親画面が -50vw から戻る逆再生 | 従来どおり**下からの小さなスライドイン**（`translateY(28px)` + フェード） |
 | `instant` | アニメーションなしで即時切替 | アニメーションなし |
 
 - 遷移中は旧画面の DOM を残したままリスナーだけ外す（`prepareSwap`）ため、両方の画面が本当に描画されます。終了後に旧画面とスクリムを破棄します。
 - 遷移の起点は押された要素の矩形です。Wren のハンドラから `UI.navigate` を呼んだ場合も、そのクリック時の矩形が使われます。
+- **戻るときも遷移モードを維持**します。履歴エントリに前進時に使ったモード（`smooth` / `fullscreen` / `instant`）とスクロール位置を記録し、`UI.back()` / ヘッダー戻るはそのモードの逆再生（`instant` なら即時）で戻ります。
+- 遷移用の WAAPI アニメーションは終了時に必ず `cancel()` して `fill: both` を解放するため、完了済みアニメーションが次の遷移の観測や描画に残りません。
 - アラートは**外側（スクリム）タップ**でも閉じます（OK / Enter / Escape も従来どおり）。
 
 ### そのほかの動き
@@ -238,7 +245,9 @@ tools/sync-icons.mjs    # 0f8 icons.css から core/icons.js と web/icons.css �
 | **チェックボックス** | 枠の塗り＋SVG パスの描画。**CSS transition と WAAPI の二重再生を解消**し、1 回だけ描画（原因と対策は設計メモ参照） |
 | **スイッチ** | ノブの移動とサイズ変化を CSS transition で滑らかに（WAAPI の transform を併用しない） |
 | **タブ** | アクティブインジケータがスライド。**ホバーでは色を変えない**（アクティブ時のみ Primary） |
-| **プルダウン** | メニューが拡大しながら開き、キーボード（↑↓ / Home / End / Enter / Escape / Tab）で選択可能 |
+| **プルダウン** | M3 メニュー：角丸 20px・elevation（`--mb-shadow-4`）・余白 8px・高さ 48px のピル項目。選択中は Primary Container ハイライト＋右端にチェックアイコン。メニューは拡大しながら開き、キーボード（↑↓ / Home / End / Enter / Escape / Tab）で選択可能 |
+| **進捗表示** | 円形の不確定スピナーは**スネーク**（SVG 円の `stroke-dasharray` が伸縮しながら回転）。`variant="linear"` は横長バーの不確定ループ（`value` 未指定または `indeterminate="true"`）／確定バー |
+| **エラー表示** | 起動時・実行時エラーは**エラー色のトースト**（左ボーダーなし・アニメーションなし・即時表示）で先頭約 20 文字の概要だけを表示。詳細（コード・ファイル:行・要素）はコンソールログに出力 |
 | **拡張 FAB** | アクション項目がステガー付きで展開し、メインアイコンが 45° 回転 |
 | **並び替えリスト** | 行をドラッグ（6px 超で開始、ドラッグ中はテキスト選択を解除）または `Alt+↑↓` で移動。順序は `bind` と `on-change` に反映 |
 
@@ -288,10 +297,68 @@ class App {
 | `Storage.get(key)` | 保存値を文字列で取得（無ければ `""`） |
 | `Storage.remove(key)` / `Storage.clear()` | 1 キー削除 / このアプリの全キー削除 |
 | `UI.log(message)` | info ログ出力 |
+| `I18n.locale` | 現在のロケールタグ（例: `"ja"`） |
+| `I18n.setLocale(locale)` | 言語を切り替え、マウント中の画面の `@string/key` を即時に再展開する。未対応ロケールは `UI_API_ERROR` |
+| `I18n.t(key)` | 現在ロケールの文字列を取得（無ければ既定ロケール、それでも無ければキー自身） |
+| `I18n.has(key)` | 現在または既定ロケールにキーが存在するか（真偽値） |
 
 - 束縛要素への `UI.set` は状態キーの型に従います（文字列・数値・真偽値）。未束縛要素でも型が決まっている要素（`checkbox`/`switch`/`accordion-item`/`sidebar` は真偽値、`slider`/`progress` は数値、それ以外は文字列）は対応する型の値を渡してください。
 - `<button to="...">` / `<list-item to="...">` は Wren を介さず画面遷移します（`UI.navigate` と同じ履歴・遷移アニメーション）。`toggle="id"` は対象の `sidebar` / `accordion-item` を開閉し、その `on-change` も呼び出します。
-- エラーは握りつぶさず、Wren の行番号・要素・原因付きでログとエラーパネルに表示されます。
+- エラーは握りつぶさず、Wren の行番号・要素・原因付きで詳細をコンソールログに出力し、画面には**エラー色のトーストで先頭約 20 文字の概要のみ**をアニメーションなしで即時表示します（`.mb-error-panel` は左ボーダーを持ちません）。
+
+### 多言語対応（i18n）
+
+Android の文字列リソースに似た、**リソースファイル + `@string/key` 参照**の多言語対応です。
+
+```json
+// manifest.json
+{
+  "defaultLocale": "en",
+  "locales": {
+    "en": "locales/en.json",
+    "ja": "locales/ja.json"
+  }
+}
+```
+
+```json
+// locales/ja.json（フラットな key -> string の JSON）
+{
+  "app.title": "キット",
+  "greet": "こんにちは、@string/name さん",
+  "name": "太郎"
+}
+```
+
+```xml
+<window title="@string/app.title">
+  <column>
+    <text>@string/greet</text>                 <!-- 文中の @string/key も展開される -->
+    <input placeholder="@string/placeholder"/>
+    <button on-click="toJapanese">@string/switchJa</button>
+  </column>
+</window>
+```
+
+```wren
+class App {
+  construct new() {
+    System.print(I18n.locale)          // 現在のロケール（例: "ja"）
+    System.print(I18n.t("greet"))      // 取得（無ければ defaultLocale、それでも無ければキー）
+  }
+
+  toJapanese() {
+    I18n.setLocale("ja")              // 画面全体の @string/key を即時再展開（リロードなし）
+    UI.set("message", I18n.t("greet"))
+  }
+}
+```
+
+- **自動選択**: 起動時に `navigator.languages`（設定していれば `preferredLanguages`）を順に見て、完全一致（`ja-JP`）→ 基本言語一致（`ja`）→ `defaultLocale` → 最初のロケールの順で選びます。
+- **参照できる場所**: 全コンポーネントのテキスト内容と文字列属性（`title` / `placeholder` / `label` / `author` / `time` など）。`@string/key` は 1 つの値全体でも、文中に埋め込んでも構いません。未知のキーは `@string/key` のまま残ります。
+- **ライブ切替**: `I18n.setLocale(locale)` はカタログを切り替え、現在のツリーの元の `@string/key` を保ったまま再展開し、`window` / `toolbar` / `select` の選択肢 / `tabs` / `bottom-nav` / `radio-group` / `chat-bubble` / `input` の placeholder などをその場で更新します（画面再構築・再読み込みなし）。
+- **エラー**: 未対応ロケールは `I18n.setLocale: unknown locale 'fr' (available: en, ja)` の `UI_API_ERROR`。リソースファイル欠落は `LOCALE_NOT_FOUND`、JSON 不正や非文字列値は `LOCALE_INVALID`。
+- **kit デモ**: `examples/kit` の「言語 / Language」カードでプルダウンを切り替えると、タイトル・ボタン・チャット・プレースホルダー・ボトムナビ・`I18n.t` の結果が即座に英語⇔日本語へ変わります（ブラウザ言語が `ja` なら最初から日本語で起動）。
 
 ### 永続保存（`Storage`）
 
@@ -328,7 +395,7 @@ HTTP.get(url, onSuccess, onError)
 ```
 
 - 非同期 GET。成功時は `App` クラスの 1 引数メソッド `onSuccess(body)` をレスポンス本文（文字列）で呼び出します。
-- 失敗時（HTTP 4xx/5xx・ネットワークエラー・タイムアウト 15 秒）は `onError(message)` を理由文字列で呼び出します。`onError` を省略した場合はランタイムのエラーパネルに `HTTP_ERROR` として報告されます。
+- 失敗時（HTTP 4xx/5xx・ネットワークエラー・タイムアウト 15 秒）は `onError(message)` を理由文字列で呼び出します。`onError` を省略した場合はランタイムのエラートーストとコンソールログに `HTTP_ERROR` として報告されます。
 - コールバック名は `App` のメソッドとして存在する必要があり、無い場合は `HTTP.get` 呼び出し時点で Wren エラーになります。
 - `http://` / `https://` の絶対 URL のほか、`manifest.json` からの相対 URL も解決されます（例: `../../api/time?timeZone=Asia/Tokyo`）。
 - レスポンス完了前に画面遷移や `dispose` が起きても安全に処理されます（破棄後のコールバックは無視）。
@@ -370,6 +437,11 @@ HTTP.get(url, onSuccess, onError)
   },
   "theme": { "primary": "#449966" },
   "transition": "smooth",
+  "defaultLocale": "en",
+  "locales": {
+    "en": "locales/en.json",
+    "ja": "locales/ja.json"
+  },
   "runtime": {
     "logLevel": "info",
     "appClass": "App"
@@ -377,18 +449,18 @@ HTTP.get(url, onSuccess, onError)
 }
 ```
 
-`name` と `entry.ui` / `entry.wren` は必須。`theme.primary` は `#RGB` / `#RRGGBB` のみ。`transition` は `smooth` / `fullscreen` / `instant`（省略時 `smooth`）。未知のフィールドは `MANIFEST_INVALID` で拒否（画面構造やロジックは書けません）。パスは manifest.json からの相対パスです。
+`name` と `entry.ui` / `entry.wren` は必須。`theme.primary` は `#RGB` / `#RRGGBB` のみ。`transition` は `smooth` / `fullscreen` / `instant`（省略時 `smooth`）。`defaultLocale` はロケールタグ（`en`, `ja-JP` など）、`locales` はロケールタグ→ JSON パスの対応で、`defaultLocale` は `locales` のキーのいずれかでなければなりません。未知のフィールドは `MANIFEST_INVALID` で拒否（画面構造やロジックは書けません）。パスは manifest.json からの相対パスです。
 
 ## 品質・テスト
 
 ```sh
-node --test tests/*.test.mjs      # 単体テスト（127 件）
+node --test tests/*.test.mjs      # 単体テスト（140 件）
 python3 tests/e2e/browser_check.py  # ブラウザ E2E（要 Playwright + Chromium、任意）
 ```
 
 `tests/e2e/browser_check.py` は Node サーバーを自分で起動し、全 Example を Chromium headless で確認して `docs/screenshots/` にスクリーンショットを保存します。環境変数 `NODE_BIN`、`CHROME_EXECUTABLE`、`LD_LIBRARY_PATH` で実行環境を指定できます（`SKIP_PUBLIC_HTTP=1` で公開 API 通信を省略）。
 
-- 単体テスト: **127/127 パス**（Node 22.14.0）
+- 単体テスト: **140/140 パス**（Node 22.14.0）
   - `parser.test.mjs` — 正常解析、終了タグ不一致、未閉鎖、属性構文、エンティティ、コメント、構造エラー
   - `validator.test.mjs` — 未定義コンポーネント/属性、属性値、id 重複、ルート/子規則、全新コンポーネントの検証
   - `state.test.mjs` — 定義/取得/更新、通知の抑制、購読解除、未定義・型不一致エラー
@@ -401,6 +473,8 @@ python3 tests/e2e/browser_check.py  # ブラウザ E2E（要 Playwright + Chromi
   - `expressive.test.mjs` — **新コンポーネントの検証**（親子規則・必須属性・`to`/`toggle`/`panel`/`primary`/`back`/`variant`/`open`）、`theme` の manifest 検証、初期状態、サイドバーのトグルと bound state、アコーディオンの開閉と `on-change`、`list-item`/`button` からの遷移と `UI.back`、タブの値と `on-change`、存在しない toggle 先・遷移先のエラー報告、expressive / brand-theme Example の起動と操作
   - `theme.test.mjs` — **ブランドカラー**のパース・トーン導出・別 primary での配色差・コントラスト・CSS 変数の網羅
   - `kit.test.mjs` — **大型拡張の検証**（24 件）: 同梱 0f8 アイコンの名前検査、`<icon>` / `icon=` の未知名エラー、**`radius` 属性の拒否**、`button size` トークン、`transition` 属性と manifest の検証、`bottom-nav` の重複 value と親子規則、`chat-bubble` の `side`、`caret` の列挙値、並び替えの行キー、`bottom-sheet` の真偽値強制と `on-change`、並び替えリストの `bind`/`on-change`、ボトムナビの選択、`UI.toast` のアクションラベルと実行・未知ハンドラの報告、`UI.alert`、`Storage`（キー正規化・名前空間分離・壊れた値・容量超過・Wren からの永続化と再起動後の復元・エラーの構造化）
+  - `i18n.test.mjs` — **多言語対応**（10 件）: manifest の `defaultLocale` / `locales` 検証、ロケールタグ正規化・`@string/key` 展開、`detectLocale`（完全一致→基本言語→既定→先頭）、`I18nCatalog` のフォールバックと未知ロケール拒否、リソース検証、実行時の自動選択・文言/属性の展開、Wren `I18n.locale` / `I18n.t` / `I18n.has` / `I18n.setLocale`、セレクト連動、欠落/不正リソースのエラーコード、kit の英語/日本語リソースとライブ切替
+  - `transitions.test.mjs` — **履歴とモード維持**（3 件）: 前進時に使った遷移モードとスクロール位置を履歴エントリに記録し、戻り時に同じモード（`fullscreen` / `instant`）とスクロール位置で復元すること、失敗した戻りでは履歴とスクロールスナップショットを失わないこと
 - ブラウザ実動確認（Chromium headless + Playwright、全項目パス）
   - 全画面ウィンドウ: `.app-root > .mb-window` がビューポート全体（960×720, x=0, y=0）を覆う
   - Examples ▾ ランチャー: 11 本の Example へのリンクと現在ページのハイライト
@@ -409,14 +483,17 @@ python3 tests/e2e/browser_check.py  # ブラウザ E2E（要 Playwright + Chromi
   - Components: 全コンポーネントの存在と操作（入力・on-change、チップ/バッジ、独自チェックボックス、スイッチ、ラジオ、**独自プルダウン**（ネイティブ `<select>` が存在しないこと・メニュー項目・マウス/キーボード選択）、スライダー、進捗バー/不確定スピナー、show/hide、グリッド 3 列、フレーム重ね、スクロール、区切り線）
   - Dialog: 独自モーダルのタイトル/本文、連続アラートのキュー（Enter / Escape）
   - Navigation & embed: 埋め込みウィンドウ、共有状態の双方向同期、履歴（main→details→settings→details→main）、戻った後の再構築と状態保持、破棄した旧埋め込みボタンのリスナー解除
-  - HTTP time: ローカル `/api/time` と公開 API `clockoftheworld.com` から取得して表示
-  - エラー表示: 構文エラー、未定義ハンドラ、実行時エラー、manifest 欠落
+  - HTTP time: ローカル `/api/time` と公開 API `clockoftheworld.com` から取得して表示。**読み込み中はカードの上に横長の不確定ループ（`variant="linear"`）が表示され、完了で非表示**になること（fetch を遅延させて中間状態を実測）
+  - エラー表示: 構文エラー、未定義ハンドラ、実行時エラー、manifest 欠落。いずれも**アニメーション 0 件・左ボーダーなし・エラー色背景・20 文字＋省略の概要**のトーストになり、詳細がコンソールログに残ること
   - **Expressive**: ブランドカラー `#449966` と補助グレー `#5F5F5F` の適用、新コンポーネント 16 種の描画、写真付きカード（画像がカード幅いっぱい・`object-fit: cover`・角丸 20px）、タブ（インジケータが移動・aria-selected・**ホバーで背景が変わらない**・`panel` の自動開閉）、リスト（行クリック・連結 0px ギャップ・角丸 16px・外枠なし）、アコーディオン（高さの途中値→開き切る・再折りたたみ）、**smooth 遷移**（ボタン起点 / リスト項目起点 / ヘッダー戻るの逆再生を、実行中の WAAPI キーフレームのクロップ値で検証）、**`<window primary>` による配色上書き**（`#3A6DF0`）と戻った後の `#449966` 復帰、サイドバー（スライド・スクリム・Escape・`aria-hidden`・状態同期）、拡張 FAB（3 アクション・ステガー・実行後に閉じる）、独自プルダウン（4 項目・アニメーション・キーボード / マウス / Escape）、**チェックボックスのアニメーションが 1 回だけ**であること（`getAnimations()` が 1 件・`transition: none`）、**スイッチのノブが途中位置を経て移動しサイズも変わる**こと、リップルが存在しないこと、入力欄が角丸 4px＋下線でフォーカス時に Primary の下線になること、show/hide の高さアニメーション
   - **Brand theme**: `manifest.json` の `theme.primary`（`#B24A00`）がボタン・タブ・チェック・FAB に反映され、トーンが既定と異なること
-  - **Kit（大型拡張）**: ツールバー / ボタングループ / アイコン / ボトムナビ / ボトムシート / チャットバブル / 並び替えリストの描画、**アイコンがローカル CSS の mask で描かれ CDN を参照しない**こと、ボタンサイズの高さ階段（32/40/48/56/64px）・`aria-pressed`・`disabled`・アイコンのみボタンの `aria-label`、ボトムナビがコンテンツ下部に固定されウィンドウ下端に一致すること、チャットの送信が右・受信が左に寄ること、**数値カウンタの上下方向フェード**（`data-mb-text-anim` の up/down とゴースト除去）、**ドラッグと Alt+↑↓ の並び替え**と `bind`/`on-change` 反映、**ボトムシート**のスライド・スクリム・Escape・外側タップ・`inert`・開閉イージング、**トースト**の拡大＋ブラー表示・アクション実行・自動消滅、**`Storage` の保存 → リロード後の復元**とキーの名前空間、**smooth 遷移のクロップ開始矩形が押した要素と一致**し終了時に `inset(0)` になること・両画面が同時に存在すること・スクリムの `backdrop-filter: blur`、戻りの逆再生、**fullscreen 遷移**の `translateX(50%)` ＋左半分クロップと旧画面の暗転、**instant 遷移**が無アニメーションで 1 画面だけになること、**smooth アラート**がボタン矩形からクロップ拡大し起点ラベルがブラーで消えること、**fullscreen アラート**の下からのスライドイン、**`caret="smooth"`** のカーソル位置追従・IME 中はネイティブに戻り composition 後に復帰すること
+  - **Kit（大型拡張）**: ツールバー / ボタングループ / アイコン / ボトムナビ / ボトムシート / チャットバブル / 並び替えリストの描画、**アイコンがローカル CSS の mask で描かれ CDN を参照しない**こと、ボタンサイズの高さ階段（32/40/48/56/64px）・`aria-pressed`・`disabled`・アイコンのみボタンの `aria-label`、ボトムナビがコンテンツ下部に固定されウィンドウ下端に一致すること、**チャットバブルの色（送信 = Primary `#449966` / 白文字、受信 = Primary Container `#DAEBE0` / `#1A3A27`）と影なし・カードの薄い影（α ≤ 0.045）**、**tonal ボタンが最多（12 個）で outlined が 0** のこと、**数値カウンタの上下方向フェード**（`data-mb-text-anim` の up/down とゴースト除去）、**ドラッグと Alt+↑↓ の並び替え**と `bind`/`on-change` 反映、**ボトムシート**のスライド・スクリム・Escape・外側タップ・`inert`・開閉イージング、**トースト**の拡大＋ブラー表示・アクション実行・自動消滅、**`Storage` の保存 → リロード後の復元**とキーの名前空間、**smooth アラート**の押されたボタン中心への移動＋長辺スケール＋クロップ・内容の開始タイミング一致（delay 0・startTime 一致）・背後画面が縮小しないこと、**`caret="smooth"`** のカーソル位置追従・IME 中はネイティブに戻り composition 後に復帰すること
+  - **遷移（smooth / fullscreen / instant）**: smooth 前進で**背後のブラーなし**（`backdrop-filter: none`）・**背後が `scale(1)→scale(0.94)`**・スクリムが暗転のみ、新画面の最初のキーフレームが**押下要素の中心への `translate` ＋長辺比の `scale` ＋ローカル座標クロップ**（幾何から計算した期待値と一致）で最後に `translate(0,0) scale(1)` / `inset(0)` になること、内容のブラー＋フェードが**変形と同一 startTime・delay 0** で始まること。**戻り（ヘッダー戻る）**は子画面の縮小と背景の `scale(0.94)→1` 復帰・スクリム 1→0・内容ブラーが**同じ duration / easing / startTime** で同期し、その後のスクロール位置復元まで実測。**fullscreen** は旧画面が `translateX(-50%)` ＋ `brightness(0.72)` へ左にスライドし、**戻りでも fullscreen が維持**され（子は右 50% へ、親は -50vw から復帰）、**instant は前進・戻りとも無アニメーションで 1 画面**になること。**ヘッダー戻る / `UI.back()` のスクロール復元**も確認
+  - **Expressive**: 上記に加え、**スネークスピナー**（SVG 2 円・`stroke-dasharray`/`stroke-dashoffset` アニメーション・`border 0px`・`mb-spinner-snake`）、**M3 プルダウン**（メニュー角丸 20px・shadow・余白 8px・項目高さ 48px・ピル角丸・選択項目の Primary Container 背景とチェックアイコン表示/非表示）、**画面直下 `<scroll padding="20">` の二重余白解消**（`.mb-window-content` padding 20px のまま `.mb-scroll` padding 0px、カード位置が他の画面と一致し、カード内の `<scroll>` の padding 8px は維持）
+  - **多言語（kit / ja-JP コンテキスト）**: ブラウザ言語 `ja-JP` で自動的に日本語起動（見出し・タイトル・placeholder・ボトムナビ・チャット）、`select` の選択肢とタイトルがロケールに追従、画面遷移後も日本語が維持され、プルダウンで英語へ切り替えると `I18n.setLocale` 経由でタイトル・placeholder・ボタン・`I18n.t` の結果がリロードなしで変わり、日本語へ戻せること
   - **Reduced motion**: `prefers-reduced-motion: reduce` のコンテキストではアニメーションが 0 件になり、遷移・show/hide が即時反映されること
 - スクリーンショット（`docs/screenshots/`）:
-  `kit.png`, `kit-sortable.png`, `kit-sheet.png`, `kit-toast.png`, `kit-alert.png`, `kit-transition-fullscreen.png`, `kit-settings.png`, `expressive.png`, `expressive-motion.png`, `expressive-controls.png`, `expressive-details.png`, `expressive-transition.png`, `expressive-accordion.png`, `expressive-sidebar.png`, `expressive-fab.png`, `expressive-select.png`, `brand-theme.png`, `counter.png`, `showcase.png`, `showcase-dialog.png`, `showcase-settings.png`, `components.png`, `components-controls.png`, `dialog.png`, `navigation.png`, `navigation-details.png`, `http-time-local.png`, `http-time.png`, `error-parse.png`, `error-handler.png`, `error-runtime.png`
+  `kit.png`, `kit-i18n-ja.png`, `kit-sortable.png`, `kit-sheet.png`, `kit-toast.png`, `kit-alert.png`, `kit-transition-fullscreen.png`, `kit-settings.png`, `expressive.png`, `expressive-motion.png`, `expressive-controls.png`, `expressive-details.png`, `expressive-transition.png`, `expressive-accordion.png`, `expressive-sidebar.png`, `expressive-fab.png`, `expressive-select.png`, `brand-theme.png`, `counter.png`, `showcase.png`, `showcase-dialog.png`, `showcase-settings.png`, `components.png`, `components-controls.png`, `dialog.png`, `navigation.png`, `navigation-details.png`, `http-time-loading.png`, `http-time-local.png`, `http-time.png`, `error-parse.png`, `error-handler.png`, `error-runtime.png`
 
 ![Kit components](docs/screenshots/kit-sortable.png)
 
@@ -454,13 +531,14 @@ WASI_SDK_PATH=/path/to/wasi-sdk sh wren/build.sh
 - Wren からの動的要素生成・削除、属性の動的変更、リッチテキスト、画像アセットの存在確認は未対応です。
 - 角丸・色・影を UI ファイルから指定する属性はありません（`button radius` などは検証エラー）。デザインシステム側の値（CSS 変数とサイズトークン）で統一する方針です。
 - アニメーションは Web Renderer のみの実装です（他プラットフォームの Renderer は未実装）。`prefers-reduced-motion: reduce` では即時反映になります。
-- 遷移アニメーションの戻り先は、遷移元画面の再マウント後のスクロール位置を復元しません（記録した矩形へ縮みます）。画面ごとのスクロール位置保持は未実装です。`smooth` / `fullscreen` とも、戻り先の画面は新規にマウントされます。
+- 遷移アニメーションの戻り先は新規にマウントされますが、**履歴に記録した `.mb-window-content` と各 `.mb-scroll` のスクロール位置を復元**します（`smooth` / `fullscreen` / `instant` 共通）。ウィンドウ内の各スクロール要素は DOM 順で対応付けています。
+- 多言語の文字列リソースはフラットな JSON（key → string）のみで、複数形・補間・RTL・数値/日付フォーマットは未対応です。`@string/key` の展開は UI ツリーのテキストと文字列属性が対象です。
 - `<tab panel="...">` のパネル開閉は Renderer が行うため、同じパネルを Wren の `UI.show` / `UI.hide` と併用しないでください。
 - `sidebar` / `bottom-sheet` / `bottom-nav` / `fab` は `<window>` 直下に置く前提です（`sidebar` と `bottom-sheet` は画面全体のオーバーレイ、`bottom-nav` は下部固定、`fab` は右下固定）。`bottom-sheet` のドラッグで閉じる操作は未実装です（スクリム / Escape / `UI.hide` のみ）。
 - 並び替えリストはポインタードラッグと `Alt+↑↓` に対応します。タッチデバイスでの長押しドラッグ、複数行をまたぐ自動スクロール、ドラッグ中の行の高さ変化アニメーションは未対応です。
 - **光学カーソル（`caret="smooth"`）は任意機能です**: 既定はネイティブのキャレット。有効にするとミラー要素で位置を測って代理カーソルを描くため、(1) 選択範囲のハイライトはネイティブのままで滑らかには動かない、(2) IME 変換中はネイティブカーソルに戻る（変換候補ウィンドウがカーソル位置に紐づくため）、(3) Web フォントの読み込みや祖先の transform で一時的にずれる可能性がある、という制限があります。日本語 IME の安定性を優先し、**既定では有効化していません**（詳細は設計メモ 15 節）。
 - HTTP は GET のみ（ヘッダー指定・POST・リクエストキャンセル API は未実装）。ブラウザの CORS ポリシーに従います。
-- ブラウザ検証は Linux 上の Chromium headless のみ。Safari / Firefox / モバイル実機は未検証です（`inert` 属性・`backdrop-filter`・`clip-path` のアニメーション・WAAPI の挙動差は未確認）。
+- ブラウザ検証は Linux 上の Chromium headless のみ。Safari / Firefox / モバイル実機は未検証です（`inert` 属性・`clip-path` のアニメーション・SVG の `stroke-dasharray` アニメーション・WAAPI の挙動差は未確認）。
 
 詳細は [docs/design-notes.md](docs/design-notes.md) を参照してください。
 

@@ -21,8 +21,8 @@
 
     <row spacing="8">
       <button id="openDetails" on-click="openDetails">Open details</button>
-      <button id="openSettings" on-click="openSettings">Open settings</button>
-      <button id="refreshHistory" on-click="refreshHistory">Check history</button>
+      <button id="openSettings" variant="tonal" on-click="openSettings">Open settings</button>
+      <button id="refreshHistory" variant="tonal" on-click="refreshHistory">Check history</button>
     </row>
     <text id="historyText" bind="historyText">Can go back: false</text>
   </column>

@@ -47,18 +47,18 @@ function setupLauncher() {
 }
 
 function showFatal(error) {
-  const panel = document.createElement('div');
-  panel.className = 'mb-error-panel';
-  panel.setAttribute('role', 'alert');
-  const heading = document.createElement('div');
-  heading.className = 'mb-error-heading';
-  heading.textContent = 'mosaicboard error';
-  const item = document.createElement('pre');
-  item.className = 'mb-error-item';
-  item.textContent = error?.format ? error.format() : String(error?.stack ?? error);
-  panel.appendChild(heading);
-  panel.appendChild(item);
-  container.appendChild(panel);
+  // Fallback when the renderer itself could not be reached: same instant
+  // error-coloured toast with a ~20-character summary as renderer.showError.
+  const raw = error?.format ? error.format() : String(error?.message ?? error);
+  const title = raw.split('\n')[0].split(' | ')[0].trim();
+  const chars = Array.from(title);
+  const summary = chars.length > 20 ? `${chars.slice(0, 20).join('')}…` : title;
+  const toast = document.createElement('div');
+  toast.className = 'mb-error-panel mb-error-toast';
+  toast.setAttribute('role', 'alert');
+  toast.setAttribute('data-mb-error-toast', '');
+  toast.textContent = summary;
+  document.body.appendChild(toast);
 }
 
 setupLauncher();

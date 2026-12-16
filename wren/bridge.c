@@ -285,6 +285,33 @@ static void storage_set(WrenVM* wren)
 static void storage_get(WrenVM* wren) { ui_get_string(wren, 11, "Storage.get", 1); }
 static void storage_remove(WrenVM* wren) { ui_get_string(wren, 12, "Storage.remove", 0); }
 
+// I18n: resource-based localisation. locale() and t(key) return strings;
+// setLocale(locale) switches the catalog; has(key) reports whether a key exists.
+static void i18n_locale(WrenVM* wren)
+{
+  out_buf[0] = '\0';
+  int r = mb_host_ui(14, "", 0, "", 0, "", 0, out_buf, MB_OUT_CAP);
+  finish_ui_call(wren, r, 1);
+}
+
+static void i18n_set_locale(WrenVM* wren) { ui_get_string(wren, 15, "I18n.setLocale", 0); }
+static void i18n_t(WrenVM* wren) { ui_get_string(wren, 16, "I18n.t", 1); }
+
+static void i18n_has(WrenVM* wren)
+{
+  const char* key = NULL;
+  int key_len = require_string(wren, 1, "I18n.has", &key);
+  if (key_len < 0) return;
+  out_buf[0] = '\0';
+  int r = mb_host_ui(17, key, key_len, "", 0, "", 0, out_buf, MB_OUT_CAP);
+  if (r < 0)
+  {
+    finish_ui_call(wren, r, 0);
+    return;
+  }
+  wrenSetSlotBool(wren, 0, out_buf[0] == 't');
+}
+
 static void storage_clear(WrenVM* wren)
 {
   out_buf[0] = '\0';
@@ -353,6 +380,14 @@ static WrenForeignMethodFn bindForeignMethod(WrenVM* wren, const char* module,
   if (strcmp(class_name, "HTTP") == 0)
   {
     if (strcmp(signature, "get_(_,_,_)") == 0) return http_get_foreign;
+    return NULL;
+  }
+  if (strcmp(class_name, "I18n") == 0)
+  {
+    if (strcmp(signature, "locale_()") == 0) return i18n_locale;
+    if (strcmp(signature, "setLocale_(_)") == 0) return i18n_set_locale;
+    if (strcmp(signature, "t_(_)") == 0) return i18n_t;
+    if (strcmp(signature, "has_(_)") == 0) return i18n_has;
     return NULL;
   }
   return NULL;

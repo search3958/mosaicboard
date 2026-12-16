@@ -22,11 +22,14 @@ import { EventManager } from './events.js';
 import { UI_PRELUDE } from './wren-engine.js';
 import { createFetchHttpClient } from './http.js';
 import { StorageStore, storageNamespace } from './storage.js';
+import { I18nCatalog, isLocaleTag, hasStringRefs, validateLocaleResource } from './i18n.js';
 
-const MANIFEST_FIELDS = new Set(['name', 'version', 'description', 'entry', 'runtime', 'screens', 'theme', 'transition']);
+const MANIFEST_FIELDS = new Set(['name', 'version', 'description', 'entry', 'runtime', 'screens', 'theme', 'transition', 'defaultLocale', 'locales']);
 const MAX_EMBED_DEPTH = 5;
 const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 const TRANSITION_MODES = new Set(['smooth', 'fullscreen', 'instant']);
+// Components whose visible text starts from text content and can be localised.
+const TEXT_LOCALIZABLE = new Set(['text', 'badge', 'button', 'chip', 'list-item', 'chat-bubble']);
 
 /**
  * Validates manifest.json. It only carries app metadata, entry points and
@@ -101,6 +104,27 @@ export function validateManifest(manifest, { file = 'manifest.json' } = {}) {
       fail(`Manifest field 'transition' must be "smooth", "fullscreen" or "instant"`);
     }
   }
+  if (manifest.defaultLocale !== undefined && !isLocaleTag(manifest.defaultLocale)) {
+    fail(`Manifest field 'defaultLocale' must be a locale tag such as "en" or "ja-JP"`);
+  }
+  if (manifest.locales !== undefined) {
+    if (!manifest.locales || typeof manifest.locales !== 'object' || Array.isArray(manifest.locales)) {
+      fail(`Manifest field 'locales' must be an object mapping locale tags to JSON paths`);
+    }
+    const entries = Object.entries(manifest.locales);
+    if (entries.length === 0) fail(`Manifest field 'locales' must list at least one locale`);
+    for (const [locale, path] of entries) {
+      if (!isLocaleTag(locale)) {
+        fail(`Manifest field 'locales' has an invalid locale tag '${locale}'`);
+      }
+      if (typeof path !== 'string' || path.trim().length === 0) {
+        fail(`Manifest field 'locales.${locale}' must be a non-empty string path`);
+      }
+    }
+    if (manifest.defaultLocale !== undefined && !Object.prototype.hasOwnProperty.call(manifest.locales, manifest.defaultLocale)) {
+      fail(`Manifest field 'defaultLocale' ('${manifest.defaultLocale}') must be one of the locales`);
+    }
+  }
   return manifest;
 }
 
@@ -118,7 +142,7 @@ export class MosaicRuntime {
    * @param {(error: MosaicError) => void} [options.onError]
    * @param {{get: (url: string) => Promise<string>}} [options.httpClient]
    */
-  constructor({ loader, renderer, engine, logger = null, onError = null, httpClient = null, storage = null, storageBackend = null }) {
+  constructor({ loader, renderer, engine, logger = null, onError = null, httpClient = null, storage = null, storageBackend = null, preferredLanguages = null }) {
     if (!loader) throw new TypeError('MosaicRuntime requires a loader');
     if (!engine) throw new TypeError('MosaicRuntime requires a WrenEngine');
     this.loader = loader;
@@ -129,11 +153,16 @@ export class MosaicRuntime {
     this.httpClient = httpClient ?? createFetchHttpClient();
     this.storageBackend = storageBackend;
     this.storage = storage;
+    this.preferredLanguages = preferredLanguages;
+    this.i18n = new I18nCatalog();
 
     this.state = new StateStore();
     this.events = new EventManager();
     this.errors = [];
     this.history = [];
+    // Parallel to `history`: { screen, transition, scroll } for each entry so
+    // going back can replay the same mode and restore the scroll position.
+    this._historyEntries = [];
 
     this.manifest = null;
     this.manifestUrl = null;
@@ -171,6 +200,12 @@ export class MosaicRuntime {
         remove: (key) => this.storage.remove(key),
         clear: () => this.storage.clear(),
       },
+      i18n: {
+        locale: () => this.i18n.locale,
+        setLocale: (locale) => this.setLocale(locale),
+        t: (key) => this.i18n.t(key),
+        has: (key) => this.i18n.has(key),
+      },
     };
   }
 
@@ -182,6 +217,7 @@ export class MosaicRuntime {
   async start(manifestUrl) {
     this.manifestUrl = manifestUrl;
     this.history = [];
+    this._historyEntries = [];
     this._pendingAction = null;
     const manifestText = await this._loadText(
       manifestUrl,
@@ -209,6 +245,8 @@ export class MosaicRuntime {
     this.wrenUrl = this.loader.resolve(manifestUrl, this.wrenFile);
     this.currentScreen = 'main';
 
+    await this._loadLocales(manifest);
+
     if (!this.storage) {
       this.storage = new StorageStore({
         namespace: storageNamespace(manifest),
@@ -233,11 +271,124 @@ export class MosaicRuntime {
     }
   }
 
+  _preferredLanguages() {
+    if (Array.isArray(this.preferredLanguages)) return this.preferredLanguages;
+    if (typeof this.preferredLanguages === 'string') return [this.preferredLanguages];
+    if (typeof navigator !== 'undefined') {
+      if (Array.isArray(navigator.languages) && navigator.languages.length > 0) return [...navigator.languages];
+      if (typeof navigator.language === 'string' && navigator.language.length > 0) return [navigator.language];
+    }
+    return [];
+  }
+
+  /** Loads every locale JSON declared in manifest.json and selects the first match. */
+  async _loadLocales(manifest) {
+    const resources = {};
+    const declared = manifest.locales ?? {};
+    for (const [locale, rel] of Object.entries(declared)) {
+      const url = this.loader.resolve(this.manifestUrl, rel);
+      const source = await this._loadText(url, ErrorCodes.LOCALE_NOT_FOUND, `Locale file not found: ${rel}`, { file: rel });
+      let data;
+      try {
+        data = JSON.parse(source);
+      } catch (err) {
+        throw new MosaicError(ErrorCodes.LOCALE_INVALID, `Locale file ${rel} is not valid JSON: ${err.message}`, {
+          file: rel,
+          cause: err,
+        });
+      }
+      try {
+        resources[locale] = validateLocaleResource(data, { file: rel, locale });
+      } catch (err) {
+        throw new MosaicError(ErrorCodes.LOCALE_INVALID, err.message, { file: rel, cause: err });
+      }
+    }
+    this.i18n = new I18nCatalog({
+      defaultLocale: manifest.defaultLocale ?? 'en',
+      resources,
+      preferred: this._preferredLanguages(),
+    });
+  }
+
+  /**
+   * Switches the active language, updates every localized string in the
+   * mounted screen and refreshes the renderer. Called from I18n.setLocale in Wren.
+   */
+  setLocale(locale) {
+    let next;
+    try {
+      next = this.i18n.setLocale(locale);
+    } catch (err) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `I18n.setLocale: ${err?.message ?? err}`, {
+        file: this.wrenFile,
+      });
+    }
+    if (this.tree) this._relocalizeTree(this.tree);
+    return next;
+  }
+
+  /**
+   * Walks the tree once, remembers strings that contain `@string/key` and
+   * writes the current translation in their place (both text and attributes).
+   */
+  _localizeTree(root) {
+    walkElements(root, (node) => {
+      const origin = { attrs: {}, text: [] };
+      let hasAny = false;
+      for (const [name, value] of Object.entries(node.attrs ?? {})) {
+        if (hasStringRefs(value)) {
+          origin.attrs[name] = value;
+          node.attrs[name] = this.i18n.translate(value);
+          hasAny = true;
+        }
+      }
+      for (const child of node.children ?? []) {
+        if (child.type === 'text' && hasStringRefs(child.value)) {
+          origin.text.push({ child, raw: child.value });
+          child.value = this.i18n.translate(child.value);
+          hasAny = true;
+        }
+      }
+      node._i18nOrigin = hasAny ? origin : null;
+    });
+  }
+
+  /** Re-translates a tree that was already localized (locale switch). */
+  _relocalizeTree(root) {
+    walkElements(root, (node) => {
+      const origin = node._i18nOrigin;
+      if (!origin) return;
+      for (const [name, raw] of Object.entries(origin.attrs)) {
+        node.attrs[name] = this.i18n.translate(raw);
+      }
+      for (const entry of origin.text) {
+        entry.child.value = this.i18n.translate(entry.raw);
+      }
+      // Unbound text-like components hold their label in node.value.
+      if (node.bind === null && TEXT_LOCALIZABLE.has(node.tag)) {
+        node.value = textContent(node);
+      }
+    });
+    // Composite widgets (select, tabs, bottom-nav, radio-group, …) render
+    // their children's labels themselves, so every node is offered to the
+    // renderer; it refreshes only what it owns.
+    if (this._mounted && this.renderer && typeof this.renderer.updateLocale === 'function') {
+      walkElements(root, (node) => {
+        try {
+          this.renderer.updateLocale(node);
+        } catch (err) {
+          this.logger.error(`Renderer failed to update locale for <${node.tag}>: ${err?.message ?? err}`);
+        }
+      });
+    }
+  }
+
   async _boot(uiSource, wrenSource) {
     const root = parseUi(uiSource, { file: this.uiFile });
     validateUiTree(root, { file: this.uiFile });
     await this._loadEmbeds(root, ['main']);
     this._validateRuntimeTree(root, this.uiFile);
+    this._localizeTree(root);
 
     // Install the tree and state bindings first so UI API calls made from the
     // App constructor already see elements and state.
@@ -476,7 +627,8 @@ export class MosaicRuntime {
 
   _mountRenderer(transition = {}) {
     if (!this.renderer) return;
-    const mode = this.tree?.attrs?.transition
+    const mode = transition.mode
+      ?? this.tree?.attrs?.transition
       ?? this.manifest?.transition
       ?? DEFAULT_TRANSITION;
     try {
@@ -847,13 +999,40 @@ export class MosaicRuntime {
     await this._loadEmbeds(root, stack);
     this._validateRuntimeTree(root, rel);
     this._validateHandlers(root, rel);
+    this._localizeTree(root);
     return { rel, url, root };
   }
 
-  async _swapScreen(screen, { rel, url, root }, direction = 'forward') {
-    const transition = root.attrs?.transition
+  _defaultTransition(root) {
+    return root?.attrs?.transition
       ?? this.manifest?.transition
       ?? DEFAULT_TRANSITION;
+  }
+
+  _captureScroll() {
+    if (this.renderer && typeof this.renderer.captureScroll === 'function') {
+      try {
+        return this.renderer.captureScroll();
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  _pendingOriginTransition() {
+    if (this.renderer && typeof this.renderer.pendingTransition === 'function') {
+      try {
+        return this.renderer.pendingTransition();
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  async _swapScreen(screen, { rel, url, root }, direction = 'forward', options = {}) {
+    const transition = options.mode ?? this._defaultTransition(root);
     // A screen change with a transition keeps the outgoing screen on screen
     // for the duration of the animation: the renderer takes ownership of that
     // DOM (and drops its listeners) instead of tearing it down.
@@ -894,14 +1073,30 @@ export class MosaicRuntime {
     this.currentScreen = screen;
     this._installTree(root);
     this._bindEvents(root);
-    this._mountRenderer({ direction });
+    this._mountRenderer({ direction, mode: transition });
+    if (direction === 'back' && options.restoreScroll && this.renderer && typeof this.renderer.restoreScroll === 'function') {
+      try {
+        this.renderer.restoreScroll(options.restoreScroll);
+      } catch (err) {
+        this.logger.error(`Renderer failed to restore scroll position: ${err?.message ?? err}`);
+      }
+    }
     this.logger.info(`Navigated to screen '${screen}' (${rel}): ${this.events.size} event handlers`);
   }
 
   async navigate(screen) {
     const loaded = await this._loadScreen(screen);
-    if (screen !== this.currentScreen) this.history.push(this.currentScreen);
-    await this._swapScreen(screen, loaded, 'forward');
+    if (screen !== this.currentScreen) {
+      const scroll = this._captureScroll();
+      // A `transition` on the pressed element wins over the destination's own
+      // default; record the mode used so going back can replay it in reverse.
+      const mode = this._pendingOriginTransition() ?? this._defaultTransition(loaded.root);
+      this.history.push(this.currentScreen);
+      this._historyEntries.push({ screen: this.currentScreen, transition: mode, scroll });
+      await this._swapScreen(screen, loaded, 'forward', { mode });
+      return;
+    }
+    await this._swapScreen(screen, loaded, 'forward', { mode: this._pendingOriginTransition() ?? undefined });
   }
 
   async back() {
@@ -911,9 +1106,16 @@ export class MosaicRuntime {
       });
     }
     const target = this.history[this.history.length - 1];
+    // Load first: a broken target must leave history untouched.
     const loaded = await this._loadScreen(target);
+    const entry = this._historyEntries[this._historyEntries.length - 1] ?? null;
     this.history.pop();
-    await this._swapScreen(target, loaded, 'back');
+    if (entry) this._historyEntries.pop();
+    const mode = entry?.transition ?? this._defaultTransition(loaded.root);
+    await this._swapScreen(target, loaded, 'back', {
+      mode,
+      restoreScroll: entry?.scroll ?? null,
+    });
   }
 
   async _runAction(action) {

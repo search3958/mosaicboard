@@ -1,7 +1,7 @@
 {
   "name": "Kit",
   "version": "1.0.0",
-  "description": "Every mosaicboard component and motion mode: icons, sortable list, chat, sheet, bottom nav, toast, storage and three transitions",
+  "description": "Every mosaicboard component and motion mode: icons, sortable list, chat, sheet, bottom nav, toast, storage, three transitions and resource-based localisation",
   "entry": {
     "ui": "app/main.ui",
     "wren": "app/main.wren"
@@ -9,6 +9,11 @@
   "screens": {
     "details": "app/details.ui",
     "settings": "app/settings.ui"
+  },
+  "defaultLocale": "en",
+  "locales": {
+    "en": "locales/en.json",
+    "ja": "locales/ja.json"
   },
   "transition": "smooth",
   "runtime": {

@@ -37,6 +37,21 @@ class HTTP {
   static get(url, onSuccess) { get_(url, onSuccess, null) }
   static get(url, onSuccess, onError) { get_(url, onSuccess, onError) }
 }
+
+class I18n {
+  foreign static locale_()
+  foreign static setLocale_(locale)
+  foreign static t_(key)
+  foreign static has_(key)
+
+  // Active locale tag, e.g. "ja".
+  static locale { locale_() }
+  // Switches language and re-localises the mounted screen.
+  static setLocale(locale) { setLocale_(locale) }
+  // Looks up a resource key, falling back to the default locale then the key.
+  static t(key) { t_(key) }
+  static has(key) { has_(key) }
+}
 `;
 
 const ERROR_TYPE_NAMES = ['compile', 'runtime', 'stack'];
@@ -244,6 +259,13 @@ export class WrenEngine {
         }
         case 12: this.ui.storage.remove(a); return 0;
         case 13: this.ui.storage.clear(); return 0;
+        case 14: return this._writeOutString(outPtr, outCap, String(this.ui.i18n.locale()));
+        case 15: this.ui.i18n.setLocale(a); return 0;
+        case 16: return this._writeOutString(outPtr, outCap, String(this.ui.i18n.t(a)));
+        case 17: {
+          const value = this.ui.i18n.has(a) ? 'true' : 'false';
+          return this._writeOutString(outPtr, outCap, value);
+        }
         default:
           throw new MosaicError(ErrorCodes.UI_API_ERROR, `Unknown UI API operation: ${op}`);
       }

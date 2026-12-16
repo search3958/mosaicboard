@@ -54,6 +54,8 @@
   --mb-radius-menu: 14px;
   --mb-radius-pill: 999px;
   --mb-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.04);
+  /* Cards sit on the surface with a barely-there, wide soft shadow. */
+  --mb-shadow-card: 0 2px 10px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.025);
   --mb-shadow-2: 0 2px 6px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.06);
   --mb-shadow-3: 0 12px 28px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.08);
   --mb-shadow-4: 0 24px 48px rgba(0, 0, 0, 0.2), 0 6px 16px rgba(0, 0, 0, 0.1);
@@ -187,15 +189,17 @@ body {
   will-change: clip-path, transform;
 }
 
-/* The blurred/darkened layer between two screens during a smooth transition. */
+/* The darkened layer between two screens during a smooth transition.
+   Depth comes from the outgoing screen's scale(0.94) and this dark veil;
+   the backdrop is never blurred. */
 .mb-scrim {
   position: fixed;
   inset: 0;
   z-index: 4;
   pointer-events: none;
-  background: rgba(0, 0, 0, 0.22);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
+  background: rgba(0, 0, 0, 0.28);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   opacity: 0;
 }
 
@@ -260,6 +264,12 @@ body {
   margin-right: auto;
 }
 
+/* A screen-root <scroll> shares the window content's padding instead of
+   adding a second copy on top of it (header and FAB spacing are untouched). */
+.mb-window-content > .mb-scroll {
+  padding: 0 !important;
+}
+
 .mb-window-overlays {
   position: absolute;
   inset: 0;
@@ -310,7 +320,7 @@ body {
   padding: 20px;
   background: var(--mb-surface);
   border-radius: var(--mb-radius-card);
-  box-shadow: var(--mb-shadow-1);
+  box-shadow: var(--mb-shadow-card);
 }
 
 /* Photo card: media bleeds to the edges, body keeps the padding. */
@@ -739,14 +749,19 @@ body {
 }
 .mb-select-open .mb-select-chevron { transform: rotate(180deg); }
 
+/* Material 3 menu: generous corner radius, elevation, pill items with a
+   Primary Container highlight and a trailing check for the selected option. */
 .mb-menu {
   position: fixed;
   z-index: 2400;
-  padding: 6px;
-  border-radius: var(--mb-radius-menu);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  border-radius: 20px;
   background: var(--mb-surface);
-  box-shadow: var(--mb-shadow-3);
-  max-height: 320px;
+  box-shadow: var(--mb-shadow-4);
+  max-height: 360px;
   overflow: auto;
   transform-origin: top left;
 }
@@ -754,15 +769,31 @@ body {
 .mb-menu-item {
   display: flex;
   align-items: center;
-  min-height: 44px;
-  padding: 0 14px;
-  border-radius: 10px;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 0 18px;
+  border-radius: var(--mb-radius-pill);
   font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
   color: var(--mb-on-surface);
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 120ms var(--mb-ease);
+  transition: background-color 140ms var(--mb-ease);
 }
+
+.mb-menu-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+.mb-menu-check {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  opacity: 0;
+  transform: scale(0.6);
+  transition: opacity 140ms var(--mb-ease), transform 180ms var(--mb-ease-emphasized);
+}
+.mb-menu-check .mb-icon { width: 20px; height: 20px; }
 
 .mb-menu-item-active { background: var(--mb-surface-container-high); }
 .mb-menu-item-selected {
@@ -770,6 +801,7 @@ body {
   color: var(--mb-on-primary-container);
   font-weight: 600;
 }
+.mb-menu-item-selected .mb-menu-check { opacity: 1; transform: none; }
 
 /* --- Slider --- */
 .mb-slider {
@@ -826,17 +858,56 @@ body {
 
 .mb-progress-indeterminate { display: flex; align-items: center; }
 
+/* Material snake spinner: the SVG ring rotates while the arc's
+   stroke-dasharray grows and shrinks (no plain border rotation). */
 .mb-progress-spinner {
   display: inline-block;
-  width: 26px;
-  height: 26px;
-  border: 3px solid var(--mb-primary-container);
-  border-top-color: var(--mb-primary);
-  border-radius: 50%;
-  animation: mb-spin 0.9s linear infinite;
+  width: 32px;
+  height: 32px;
+  animation: mb-spinner-rotate 1.4s linear infinite;
+}
+.mb-progress-spinner circle {
+  fill: none;
+  stroke-width: 4;
+}
+.mb-progress-spinner .mb-spinner-track { stroke: var(--mb-primary-container); }
+.mb-progress-spinner .mb-spinner-arc {
+  stroke: var(--mb-primary);
+  stroke-linecap: round;
+  stroke-dasharray: 1 150;
+  stroke-dashoffset: 0;
+  animation: mb-spinner-snake 1.4s ease-in-out infinite;
 }
 
-@keyframes mb-spin { to { transform: rotate(360deg); } }
+@keyframes mb-spinner-rotate { to { transform: rotate(360deg); } }
+@keyframes mb-spinner-snake {
+  0% { stroke-dasharray: 1 150; stroke-dashoffset: 0; }
+  50% { stroke-dasharray: 72 150; stroke-dashoffset: -22; }
+  100% { stroke-dasharray: 72 150; stroke-dashoffset: -104; }
+}
+
+/* Horizontal indeterminate loading loop (<progress variant="linear"/>). */
+.mb-progress-linear-track {
+  position: relative;
+  height: 4px;
+  border-radius: var(--mb-radius-pill);
+  background: var(--mb-primary-container);
+  overflow: hidden;
+}
+.mb-progress-linear-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 40%;
+  border-radius: var(--mb-radius-pill);
+  background: var(--mb-primary);
+  animation: mb-linear-loop 1.3s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+@keyframes mb-linear-loop {
+  0% { left: -42%; width: 40%; }
+  50% { left: 28%; width: 58%; }
+  100% { left: 102%; width: 40%; }
+}
 
 /* --- List (connected group) --- */
 .mb-list {
@@ -1293,6 +1364,7 @@ body {
 .mb-chat-row-sent { justify-content: flex-end; }
 .mb-chat-row-received { justify-content: flex-start; }
 
+/* Received = Primary Container, sent = Primary (on-primary text); no shadows. */
 .mb-chat-bubble {
   display: flex;
   flex-direction: column;
@@ -1300,14 +1372,14 @@ body {
   max-width: min(78%, 520px);
   padding: 10px 14px 8px;
   border-radius: 16px;
-  background: var(--mb-surface);
-  color: var(--mb-on-surface);
-  box-shadow: var(--mb-shadow-1);
+  background: var(--mb-primary-container);
+  color: var(--mb-on-primary-container);
+  box-shadow: none;
 }
 
 .mb-chat-row-sent .mb-chat-bubble {
-  background: var(--mb-primary-container);
-  color: var(--mb-on-primary-container);
+  background: var(--mb-primary);
+  color: var(--mb-on-primary);
   border-bottom-right-radius: 4px;
 }
 
@@ -1319,6 +1391,8 @@ body {
   color: var(--mb-primary);
 }
 
+.mb-chat-row-sent .mb-chat-author { color: var(--mb-on-primary); opacity: 0.86; }
+
 .mb-chat-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; }
 
 .mb-chat-time {
@@ -1326,6 +1400,8 @@ body {
   font-size: 11px;
   color: var(--mb-on-surface-variant);
 }
+
+.mb-chat-row-sent .mb-chat-time { color: var(--mb-on-primary); opacity: 0.8; }
 
 .mb-chat-bubble .mb-image { border-radius: 10px; margin: 2px 0; }
 
@@ -1339,6 +1415,8 @@ body {
   justify-content: center;
   padding: 20px;
   background: rgba(0, 0, 0, 0.36);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .mb-dialog {
@@ -1435,33 +1513,32 @@ body {
 .mb-toast-action:hover { background: rgba(255, 255, 255, 0.1); }
 .mb-toast-action:focus-visible { outline: 3px solid var(--mb-primary-tint); outline-offset: 1px; }
 
-/* --- Error panel --- */
+/* --- Error toast (no left border, no animation, ~20-char summary) --- */
 .mb-error-panel {
   position: fixed;
-  left: 16px;
-  right: 16px;
-  bottom: 16px;
-  z-index: 1500;
-  max-height: 40vh;
-  overflow: auto;
-  padding: 12px 16px;
-  border-left: 4px solid var(--mb-error);
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 2700;
+  max-width: min(560px, calc(100vw - 32px));
+  overflow: hidden;
+  padding: 13px 20px;
+  border: none;
+  border-left: none;
   border-radius: var(--mb-radius-group);
-  background: var(--mb-error-container);
-  color: #410E0B;
-  font-size: 13px;
+  background: var(--mb-error);
+  color: var(--mb-on-error);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   box-shadow: var(--mb-shadow-3);
+  animation: none;
+  transition: none;
 }
 
-.mb-error-heading { font-weight: 700; margin-bottom: 4px; }
-.mb-error-list { margin: 0; padding-left: 18px; }
-
-.mb-error-item {
-  white-space: pre-wrap;
-  word-break: break-word;
-  margin: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-}
+.mb-error-toast { pointer-events: auto; }
 
 @media (prefers-reduced-motion: reduce) {
   * {

@@ -11,11 +11,11 @@ import { DEFAULT_PRIMARY, applyTheme, deriveTheme } from './theme.js';
 import {
   DURATION,
   EASING,
+  SMOOTH_DURATION,
   animate,
   changeText,
   collapse,
   createScrim,
-  cropInsets,
   drawCheck,
   enterScreen,
   expand,
@@ -25,6 +25,7 @@ import {
   leaveScreen as animateScreenOut,
   pop,
   prefersReducedMotion,
+  smoothGeometry,
   stagger,
 } from './motion.js';
 import { attachSmoothCaret } from './caret.js';
@@ -38,6 +39,22 @@ const DIMENSION_STYLES = {
 };
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function clamp(value, min, max) {
+  return Math.min(Math.max(value, min), max);
+}
+
+/** Short, single-line description of an error for the error toast (~20 chars). */
+export function errorSummary(error, limit = 20) {
+  const message = error && typeof error.message === 'string' && error.message.trim().length > 0
+    ? error.message
+    : (typeof error?.format === 'function' ? error.format() : String(error ?? ''));
+  const firstLine = message.split('\n')[0].trim();
+  const title = firstLine.includes(' | ') ? firstLine.split(' | ')[0] : firstLine;
+  const chars = Array.from(title);
+  if (chars.length <= limit) return title;
+  return `${chars.slice(0, limit).join('')}…`;
+}
 
 function textOf(node) {
   let text = '';
@@ -112,7 +129,43 @@ export class WebRenderer {
     this._outgoing = null;
     this._toastHost = null;
     this._toastTimers = new Set();
+    this._errorToast = null;
+    this._errorToastTimer = null;
     this.transitionMode = 'smooth';
+  }
+
+  /** Transition requested by the element that was just pressed (or null). */
+  pendingTransition() {
+    return this._pendingOrigin?.transition ?? null;
+  }
+
+  /** Scroll positions of the window content and every <scroll> inside it. */
+  captureScroll() {
+    const content = this.container.querySelector('.mb-window-content');
+    if (!content) return null;
+    const scrolls = [...this.container.querySelectorAll('.mb-scroll')].map((el) => el.scrollTop);
+    return { window: content.scrollTop, scrolls };
+  }
+
+  /** Restores positions captured by captureScroll() on the freshly mounted screen. */
+  restoreScroll(state) {
+    if (!state) return;
+    // `scroll-behavior: smooth` on the content would animate this restore;
+    // the screen must appear already at its remembered position.
+    const jump = (element, top) => {
+      if (!element) return;
+      try {
+        element.scrollTo({ top: top ?? 0, left: element.scrollLeft, behavior: 'instant' });
+      } catch {
+        element.scrollTop = top ?? 0;
+      }
+    };
+    const content = this.container.querySelector('.mb-window-content');
+    jump(content, state.window ?? 0);
+    const scrolls = [...this.container.querySelectorAll('.mb-scroll')];
+    (state.scrolls ?? []).forEach((top, index) => {
+      if (scrolls[index]) jump(scrolls[index], top);
+    });
   }
 
   // --- mounting -----------------------------------------------------------------
@@ -161,10 +214,10 @@ export class WebRenderer {
       const direction = callbacks.direction ?? 'initial';
       const origin = this._pendingOrigin;
       this._pendingOrigin = null;
-      const mode = origin?.transition
-        ?? rootNode.attrs?.transition
-        ?? callbacks.transition
-        ?? 'smooth';
+      // The runtime resolves the effective mode (including a pressed element's
+      // `transition` attribute) and passes it explicitly, so going back can
+      // replay exactly the mode the forward navigation used.
+      const mode = callbacks.transition ?? rootNode.attrs?.transition ?? 'smooth';
 
       if (!outgoing) {
         this.container.appendChild(element);
@@ -187,9 +240,12 @@ export class WebRenderer {
       } else if (direction === 'forward') {
         this._originStack.push(origin);
         this._animateEnter(element, { mode, origin });
+      } else if (direction === 'back') {
+        // Instant/reduced-motion back: keep the origin stack in step with history.
+        this._originStack.pop();
       } else if (direction === 'initial') {
         this._originStack = [];
-        fade(element, [0.65, 1], DURATION.standard);
+        if (mode !== 'instant') fade(element, [0.65, 1], DURATION.standard);
       }
       this._attachCarets();
     } catch (err) {
@@ -205,10 +261,7 @@ export class WebRenderer {
     element._mbLayerAbove = null;
     const animation = enterScreen(element, { mode, origin, scrim });
     finished(animation).then(() => {
-      if (scrim) {
-        fade(scrim, [Number(scrim.style.opacity || 1), 0], DURATION.fast);
-        this._removeTransient(scrim);
-      }
+      if (scrim) this._removeTransient(scrim);
     });
   }
 
@@ -221,34 +274,27 @@ export class WebRenderer {
       return;
     }
     const scrim = mode === 'smooth' ? this._track(createScrim(this.document)) : null;
-    if (scrim) {
-      // Between the two screens: above the incoming one, below the outgoing one.
-      if (direction === 'back') {
-        scrim.style.opacity = '1';
-        scrim.style.backdropFilter = 'blur(6px)';
-        this.container.insertBefore(scrim, previous);
-      } else {
-        this.container.insertBefore(scrim, element);
-      }
-    }
     if (direction === 'back') {
-      const target = this._originStack.pop() ?? origin;
-      if (mode === 'fullscreen') {
-        animate(element, [{ filter: 'brightness(0.72)' }, { filter: 'brightness(1)' }], {
-          duration: DURATION.standard + 40, easing: EASING.close,
-        });
+      if (scrim) {
+        // Between the two screens: above the incoming parent, below the
+        // outgoing child. The scrim starts opaque (dimmed parent) and releases
+        // on the same timeline as the child's shrink.
+        scrim.style.opacity = '1';
+        this.container.insertBefore(scrim, previous);
       }
+      const target = this._originStack.pop() ?? origin;
       this._outgoing = null;
-      animateScreenOut(previous, { mode, origin: target, scrim }).then(() => {
+      animateScreenOut(previous, { mode, origin: target, scrim, behind: element }).then(() => {
         this._removeTransient(previous);
         if (scrim) this._removeTransient(scrim);
       });
       return;
     }
+    if (scrim) this.container.insertBefore(scrim, element);
     this._outgoing = null;
     this._originStack.push(origin);
     element._mbLayerAbove = previous;
-    const animation = enterScreen(element, { mode, origin, scrim });
+    const animation = enterScreen(element, { mode, origin, scrim, behind: previous });
     finished(animation).then(() => {
       this._removeTransient(previous);
       if (scrim) this._removeTransient(scrim);
@@ -1028,7 +1074,16 @@ export class WebRenderer {
       item.setAttribute('data-mb-value', option.value);
       item.setAttribute('id', `${node.uid ?? 'select'}-option-${index}`);
       item.tabIndex = -1;
-      item.textContent = option.label;
+      const itemLabel = doc.createElement('span');
+      itemLabel.className = 'mb-menu-label';
+      itemLabel.textContent = option.label;
+      item.appendChild(itemLabel);
+      // Material 3 marks the selected item with a trailing check mark.
+      const check = doc.createElement('span');
+      check.className = 'mb-menu-check';
+      check.setAttribute('aria-hidden', 'true');
+      check.appendChild(svgIcon(doc, ICON.check, { className: 'mb-icon' }));
+      item.appendChild(check);
       item._mbActive = false;
       this._listen(item, 'click', () => this._chooseSelectOption(node, el, option.value));
       this._listen(item, 'mousemove', () => this._setSelectActive(el, index, false));
@@ -1036,12 +1091,13 @@ export class WebRenderer {
       menu.appendChild(item);
     });
     const rect = el.getBoundingClientRect();
-    const estimated = Math.min(items.length * 44 + 12, 320);
+    const itemHeight = 50;
+    const estimated = Math.min(items.length * itemHeight + 16, 360);
     const below = rect.bottom + estimated + 12 <= (globalThis.innerHeight ?? 768);
-    menu.style.minWidth = `${Math.max(rect.width, 180)}px`;
+    menu.style.minWidth = `${Math.max(rect.width, 200)}px`;
     if (below) menu.style.top = `${rect.bottom + 6}px`;
-    else menu.style.top = `${Math.max(8, rect.top - 6 - Math.min(items.length * 44 + 12, 320))}px`;
-    menu.style.left = `${Math.min(rect.left, (globalThis.innerWidth ?? 1024) - Math.max(rect.width, 180) - 12)}px`;
+    else menu.style.top = `${Math.max(8, rect.top - 6 - estimated)}px`;
+    menu.style.left = `${Math.min(rect.left, (globalThis.innerWidth ?? 1024) - Math.max(rect.width, 200) - 12)}px`;
 
     this._track(menu);
     doc.body.appendChild(menu);
@@ -1078,8 +1134,10 @@ export class WebRenderer {
     const open = this._openSelect;
     if (!open || open.trigger !== trigger) return;
     open.items.forEach((item, index) => {
-      item.setAttribute('aria-selected', item.getAttribute('data-mb-value') === String(trigger._mbValue) ? 'true' : 'false');
-      item.classList.toggle('mb-menu-item-selected', item.getAttribute('data-mb-value') === String(trigger._mbValue));
+      const selected = item.getAttribute('data-mb-value') === String(trigger._mbValue);
+      item.setAttribute('aria-selected', selected ? 'true' : 'false');
+      item.classList.toggle('mb-menu-item-selected', selected);
+      item.querySelector('.mb-menu-check')?.setAttribute('aria-hidden', selected ? 'false' : 'true');
       void index;
     });
   }
@@ -1168,6 +1226,13 @@ export class WebRenderer {
     });
   }
 
+  /** True when a <progress> should show an endless loading animation. */
+  _isProgressIndeterminate(node) {
+    if (node.attrs?.indeterminate === 'true') return true;
+    // `<progress variant="linear"/>` without a value is the linear loading loop.
+    return node.attrs?.variant === 'linear' && node.attrs?.value === undefined;
+  }
+
   _createProgress(node) {
     const doc = this.document;
     const el = doc.createElement('div');
@@ -1175,11 +1240,43 @@ export class WebRenderer {
     el.setAttribute('role', 'progressbar');
     el.setAttribute('aria-valuemin', '0');
     el.setAttribute('aria-valuemax', String(node.attrs.max !== undefined ? Number(node.attrs.max) : 100));
-    if (node.attrs.indeterminate === 'true') {
+    const variant = node.attrs.variant === 'linear' ? 'linear' : 'circular';
+    const indeterminate = this._isProgressIndeterminate(node);
+    if (variant === 'linear') el.classList.add('mb-progress-linear');
+    if (indeterminate) {
       el.classList.add('mb-progress-indeterminate');
-      const spinner = doc.createElement('span');
-      spinner.className = 'mb-progress-spinner';
-      el.appendChild(spinner);
+      el.setAttribute('aria-busy', 'true');
+      if (variant === 'linear') {
+        // Horizontal loading loop: a pill sliding across the track.
+        el.classList.add('mb-progress-linear-indeterminate');
+        const track = doc.createElement('div');
+        track.className = 'mb-progress-track mb-progress-linear-track';
+        const bar = doc.createElement('div');
+        bar.className = 'mb-progress-linear-bar';
+        track.appendChild(bar);
+        el.appendChild(track);
+      } else {
+        // Material snake spinner: an SVG arc that grows/shrinks (stroke-dasharray)
+        // while the ring rotates, never a plain border rotation.
+        const svg = doc.createElementNS(SVG_NS, 'svg');
+        svg.setAttribute('class', 'mb-progress-spinner');
+        svg.setAttribute('viewBox', '0 0 48 48');
+        svg.setAttribute('aria-hidden', 'true');
+        svg.setAttribute('focusable', 'false');
+        const track = doc.createElementNS(SVG_NS, 'circle');
+        track.setAttribute('class', 'mb-spinner-track');
+        track.setAttribute('cx', '24');
+        track.setAttribute('cy', '24');
+        track.setAttribute('r', '16');
+        svg.appendChild(track);
+        const arc = doc.createElementNS(SVG_NS, 'circle');
+        arc.setAttribute('class', 'mb-spinner-arc');
+        arc.setAttribute('cx', '24');
+        arc.setAttribute('cy', '24');
+        arc.setAttribute('r', '16');
+        svg.appendChild(arc);
+        el.appendChild(svg);
+      }
     } else {
       const track = doc.createElement('div');
       track.className = 'mb-progress-track';
@@ -2031,6 +2128,134 @@ export class WebRenderer {
     collapse(el);
   }
 
+  /**
+   * Refreshes DOM strings after a locale switch. The runtime has already
+   * translated the node's attributes/text; this pushes the new values into the
+   * DOM the node owns (including composite widgets built by their parents).
+   */
+  updateLocale(node) {
+    const el = this.nodeMap.get(node);
+    if (!el) return;
+    switch (node.tag) {
+      case 'window': {
+        const title = el.querySelector('.mb-window-title');
+        if (title && node.attrs.title !== undefined) title.textContent = node.attrs.title;
+        break;
+      }
+      case 'toolbar': {
+        const title = el.querySelector('.mb-toolbar-title');
+        if (title && node.attrs.title !== undefined) title.textContent = node.attrs.title;
+        const spans = el.querySelectorAll('.mb-toolbar-text');
+        let index = 0;
+        for (const child of node.children ?? []) {
+          if (child.type !== 'text') continue;
+          if (spans[index]) spans[index].textContent = child.value;
+          index += 1;
+        }
+        break;
+      }
+      case 'input':
+      case 'textarea': {
+        if (node.attrs.placeholder !== undefined) el.placeholder = node.attrs.placeholder;
+        break;
+      }
+      case 'select': {
+        const options = elementChildren(node).filter((child) => child.tag === 'option');
+        el._mbOptions = options.map((child) => ({
+          value: child.attrs.value,
+          label: textOf(child),
+          node: child,
+        }));
+        if (el._mbValueEl) el._mbValueEl.textContent = this._optionLabel(el, el._mbValue);
+        if (this._openSelect && this._openSelect.trigger === el) {
+          this._openSelect.items.forEach((item, index) => {
+            const label = item.querySelector('.mb-menu-label');
+            if (label && el._mbOptions[index]) label.textContent = el._mbOptions[index].label;
+          });
+        }
+        break;
+      }
+      case 'tabs': {
+        for (const entry of el._mbTabs ?? []) {
+          const label = entry.el.querySelector('.mb-label');
+          if (label) label.textContent = textOf(entry.node);
+        }
+        window.requestAnimationFrame(() => this._positionTabIndicator(el, false));
+        break;
+      }
+      case 'bottom-nav': {
+        for (const entry of el._mbItems ?? []) {
+          const label = entry.el.querySelector('.mb-label');
+          if (label) label.textContent = textOf(entry.node) || entry.node.attrs.label || '';
+        }
+        break;
+      }
+      case 'bottom-nav-item': {
+        const label = el.querySelector('.mb-label');
+        if (label) label.textContent = textOf(node) || node.attrs.label || '';
+        break;
+      }
+      case 'radio-group': {
+        const radios = elementChildren(node).filter((child) => child.tag === 'radio');
+        (el._mbRadios ?? []).forEach((entry, index) => {
+          const span = entry.label.querySelector('.mb-label');
+          if (!span) return;
+          const child = radios[index];
+          const text = child ? textOf(child) : '';
+          span.textContent = text.length > 0 ? text : entry.value;
+        });
+        break;
+      }
+      case 'accordion-item': {
+        const title = el.querySelector('.mb-accordion-title');
+        if (title && node.attrs.title !== undefined) title.textContent = node.attrs.title;
+        break;
+      }
+      case 'bottom-sheet': {
+        const title = el.querySelector('.mb-sheet-title');
+        if (title && node.attrs.title !== undefined) title.textContent = node.attrs.title;
+        break;
+      }
+      case 'chat-bubble': {
+        const author = el.querySelector('.mb-chat-author');
+        if (author && node.attrs.author !== undefined) author.textContent = node.attrs.author;
+        const time = el.querySelector('.mb-chat-time');
+        if (time && node.attrs.time !== undefined) time.textContent = node.attrs.time;
+        this._setLabelText(el, node.value);
+        break;
+      }
+      case 'fab': {
+        const label = el.querySelector?.('.mb-label') ?? el._mbMain?.querySelector('.mb-label');
+        if (label) label.textContent = textOf(node);
+        break;
+      }
+      case 'fab-action': {
+        const label = el.querySelector('.mb-label');
+        if (label && node.attrs.label !== undefined) label.textContent = node.attrs.label;
+        break;
+      }
+      case 'checkbox':
+      case 'switch': {
+        const label = el.querySelector('.mb-label');
+        if (label) label.textContent = textOf(node);
+        break;
+      }
+      case 'text':
+      case 'badge': {
+        if (node.bind === null && node._i18nOrigin) el.textContent = node.value ?? '';
+        break;
+      }
+      case 'button':
+      case 'chip':
+      case 'list-item': {
+        if (node.bind === null && node._i18nOrigin) this._setLabelText(el, node.value);
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
   // --- dialogs and errors ---------------------------------------------------------------
 
   /** In-app modal dialog for UI.alert(message). No browser window.alert() is used. */
@@ -2041,25 +2266,57 @@ export class WebRenderer {
     if (!this.activeDialog) this._showNextDialog();
   }
 
-  /** Per-mode alert entrance: card expansion, small slide-in, or nothing. */
+  /** Geometry that makes the dialog start at the pressed control's size and centre. */
+  _dialogGeometry(origin, dialog) {
+    const trigger = origin.rect;
+    const box = dialog.getBoundingClientRect();
+    const dw = Math.max(1, box.width);
+    const dh = Math.max(1, box.height);
+    const rw = Math.max(1, trigger.width);
+    const rh = Math.max(1, trigger.height);
+    const scale = clamp(Math.max(rw, rh) / Math.max(dw, dh), 0.05, 1);
+    const dx = (trigger.x + rw / 2) - (box.left + dw / 2);
+    const dy = (trigger.y + rh / 2) - (box.top + dh / 2);
+    const halfW = rw / (2 * scale);
+    const halfH = rh / (2 * scale);
+    const insets = {
+      top: Math.max(0, dh / 2 - halfH),
+      right: Math.max(0, dw / 2 - halfW),
+      bottom: Math.max(0, dh / 2 - halfH),
+      left: Math.max(0, dw / 2 - halfW),
+    };
+    return {
+      scale,
+      dx,
+      dy,
+      transform: `translate(${Math.round(dx * 100) / 100}px, ${Math.round(dy * 100) / 100}px) scale(${Math.round(scale * 10000) / 10000})`,
+      clipPath: insetCss(insets, (origin.radius ?? 16) / scale),
+      fullTransform: 'translate(0px, 0px) scale(1)',
+      fullClipPath: insetCss({ top: 0, right: 0, bottom: 0, left: 0 }, 0),
+    };
+  }
+
+  /** Per-mode alert entrance: card expansion with move+scale, small slide-in, or nothing. */
   _alertEnter(dialog, backdrop, origin, mode) {
-    if (mode === 'instant' || prefersReducedMotion()) return;
+    if (mode === 'instant' || prefersReducedMotion()) return null;
     if (mode === 'smooth' && origin?.rect) {
-      const insets = cropInsets(origin.rect);
-      const radius = Math.min(origin.radius ?? 16, 28);
-      animate(dialog, [
-        { clipPath: insetCss(insets, radius), opacity: 0.5 },
-        { clipPath: insetCss({ top: 0, right: 0, bottom: 0, left: 0 }, 0), opacity: 1 },
-      ], { duration: DURATION.transform, easing: EASING.emphasizedIn });
+      const geo = this._dialogGeometry(origin, dialog);
+      const options = { duration: SMOOTH_DURATION, easing: EASING.emphasizedIn, fill: 'both' };
+      const dialogAnim = animate(dialog, [
+        { transform: geo.transform, clipPath: geo.clipPath, opacity: 0.55 },
+        { transform: geo.fullTransform, clipPath: geo.fullClipPath, opacity: 1 },
+      ], options);
+      if (dialogAnim) dialogAnim.finished.then(() => { try { dialogAnim.cancel(); } catch { /* ignore */ } }).catch(() => {});
       const content = [dialog.querySelector('.mb-dialog-title'), dialog.querySelector('.mb-dialog-message'), dialog.querySelector('.mb-dialog-actions')];
       for (const part of content) {
         if (!part) continue;
-        animate(part, [
+        const partAnimation = animate(part, [
           { opacity: 0, filter: 'blur(6px)' },
           { opacity: 1, filter: 'blur(0px)' },
-        ], { duration: DURATION.standard, delay: 80, easing: EASING.standard });
+        ], { ...options });
+        if (partAnimation) partAnimation.finished.then(() => { try { partAnimation.cancel(); } catch { /* ignore */ } }).catch(() => {});
       }
-      fade(backdrop, [0, 1], DURATION.fast);
+      animate(backdrop, [{ opacity: 0 }, { opacity: 1 }], { ...options });
       // The pressed control's own text blurs away as the alert takes over.
       const trigger = origin.el;
       const label = trigger?.querySelector?.('.mb-label') ?? trigger;
@@ -2067,9 +2324,10 @@ export class WebRenderer {
         animate(label, [
           { opacity: 1, filter: 'blur(0px)' },
           { opacity: 0.1, filter: 'blur(5px)' },
-        ], { duration: DURATION.standard, easing: EASING.standard });
+        ], { ...options });
       }
-      return;
+      // Deliberately no scaling of the screen behind the dialog.
+      return geo;
     }
     // fullscreen (and smooth without a trigger): the classic small slide-in.
     fade(backdrop, [0, 1], DURATION.fast);
@@ -2077,6 +2335,7 @@ export class WebRenderer {
       { opacity: 0, transform: 'translateY(28px) scale(0.98)' },
       { opacity: 1, transform: 'none' },
     ], { duration: DURATION.control + 60, easing: EASING.emphasizedIn });
+    return null;
   }
 
   _showNextDialog() {
@@ -2117,7 +2376,7 @@ export class WebRenderer {
     dialog.appendChild(actions);
     backdrop.appendChild(dialog);
     host.appendChild(backdrop);
-    this._alertEnter(dialog, backdrop, origin, mode);
+    const geo = this._alertEnter(dialog, backdrop, origin, mode);
 
     const previousFocus = doc.activeElement;
     const triggerLabel = mode === 'smooth'
@@ -2135,11 +2394,22 @@ export class WebRenderer {
       if (closed) return;
       closed = true;
       doc.removeEventListener('keydown', onKey, true);
-      const animation = animate(dialog, [
-        { opacity: 1, transform: 'none' },
-        { opacity: 0, transform: 'scale(0.96)' },
-      ], { duration: DURATION.standard, easing: EASING.close });
-      fade(backdrop, [1, 0], DURATION.standard);
+      let animation;
+      if (mode === 'smooth' && geo && !prefersReducedMotion()) {
+        // Shrink back into the pressed control, matching the opening timeline.
+        const options = { duration: SMOOTH_DURATION, easing: EASING.close, fill: 'both' };
+        animation = animate(dialog, [
+          { transform: geo.fullTransform, clipPath: geo.fullClipPath, opacity: 1 },
+          { transform: geo.transform, clipPath: geo.clipPath, opacity: 0.35 },
+        ], options);
+        animate(backdrop, [{ opacity: 1 }, { opacity: 0 }], options);
+      } else {
+        animation = animate(dialog, [
+          { opacity: 1, transform: 'none' },
+          { opacity: 0, transform: 'scale(0.96)' },
+        ], { duration: DURATION.standard, easing: EASING.close });
+        fade(backdrop, [1, 0], DURATION.standard);
+      }
       const remove = () => { if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop); };
       if (animation) finished(animation).then(remove);
       else remove();
@@ -2147,7 +2417,7 @@ export class WebRenderer {
         animate(triggerLabel, [
           { opacity: 0.1, filter: 'blur(5px)' },
           { opacity: 1, filter: 'blur(0px)' },
-        ], { duration: DURATION.standard, easing: EASING.standard });
+        ], { duration: SMOOTH_DURATION, easing: EASING.standard });
       }
       this.activeDialog = null;
       if (previousFocus && typeof previousFocus.focus === 'function') {
@@ -2276,35 +2546,44 @@ export class WebRenderer {
     this._toastHost = null;
   }
 
-  /** Shows a persistent error panel with the cause of the failure. */
+  /**
+   * Runtime/startup errors show an instant error-coloured toast with a short
+   * summary (~20 characters). No animation runs and the full detail stays in
+   * the console via the logger.
+   */
   showError(error) {
     const doc = this.document;
-    if (!this.errorPanel) {
-      this.errorPanel = doc.createElement('div');
-      this.errorPanel.className = 'mb-error-panel';
-      this.errorPanel.setAttribute('role', 'alert');
-      const heading = doc.createElement('div');
-      heading.className = 'mb-error-heading';
-      heading.textContent = 'mosaicboard error';
-      this.errorPanel.appendChild(heading);
-      const list = doc.createElement('ul');
-      list.className = 'mb-error-list';
-      this.errorPanel.appendChild(list);
-      this.container.appendChild(this.errorPanel);
+    if (this._errorToast && this._errorToast.parentNode) this._removeTransient(this._errorToast);
+    if (this._errorToastTimer) {
+      window.clearTimeout(this._errorToastTimer);
+      this._errorToastTimer = null;
     }
-    const list = this.errorPanel.querySelector('.mb-error-list');
-    const item = doc.createElement('li');
-    item.className = 'mb-error-item';
-    item.textContent = typeof error?.format === 'function' ? error.format() : String(error?.message ?? error);
-    list.appendChild(item);
-    this.errorPanel.hidden = false;
+    const toast = doc.createElement('div');
+    toast.className = 'mb-error-panel mb-error-toast';
+    toast.setAttribute('role', 'alert');
+    toast.setAttribute('data-mb-error-toast', '');
+    applyTheme(toast, this.currentTheme);
+    toast.textContent = errorSummary(error);
+    (doc.body ?? this.container).appendChild(toast);
+    this._errorToast = toast;
+    this._track(toast);
+    this._errorToastTimer = window.setTimeout(() => {
+      if (this._errorToast === toast) this._errorToast = null;
+      this._errorToastTimer = null;
+      this._removeTransient(toast);
+    }, 8000);
+    return toast;
   }
 
   clearError() {
-    if (!this.errorPanel) return;
-    const list = this.errorPanel.querySelector('.mb-error-list');
-    if (list) list.textContent = '';
-    this.errorPanel.hidden = true;
+    if (this._errorToastTimer) {
+      window.clearTimeout(this._errorToastTimer);
+      this._errorToastTimer = null;
+    }
+    if (this._errorToast) {
+      this._removeTransient(this._errorToast);
+      this._errorToast = null;
+    }
   }
 
   /** Returns the DOM node for a UI tree node (used by tests and debugging). */
@@ -2354,6 +2633,7 @@ export class WebRenderer {
     this._teardownTree();
     this._removeToastHost();
     this._closeDialogs();
+    this.clearError();
     if (this._outgoing) {
       this._removeTransient(this._outgoing.el);
       this._outgoing = null;

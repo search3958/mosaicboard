@@ -102,7 +102,7 @@ export function createRecordingLogger(level = 'debug') {
  * Builds a runtime backed by an in-memory loader. `files` maps memory paths to
  * file contents; manifestUrl defaults to '/mem/manifest.json'.
  */
-export function createMemoryRuntime(files, { manifestUrl = '/mem/manifest.json', logLevel = 'debug', renderer = null, storageBackend = null, storage = null } = {}) {
+export function createMemoryRuntime(files, { manifestUrl = '/mem/manifest.json', logLevel = 'debug', renderer = null, storageBackend = null, storage = null, preferredLanguages = [] } = {}) {
   const engine = WrenEngine.fromBytes(WASM_BYTES, {});
   const fakeRenderer = renderer ?? new FakeRenderer();
   const { logger, entries } = createRecordingLogger(logLevel);
@@ -113,6 +113,7 @@ export function createMemoryRuntime(files, { manifestUrl = '/mem/manifest.json',
     logger,
     storageBackend,
     storage,
+    preferredLanguages,
   });
   return { runtime, engine, renderer: fakeRenderer, logger, logEntries: entries, manifestUrl };
 }
@@ -127,6 +128,7 @@ export function createExampleRuntime(exampleName, options = {}) {
     renderer,
     engine,
     logger,
+    preferredLanguages: options.preferredLanguages ?? [],
   });
   const manifestUrl = examplePath(exampleName, 'manifest.json');
   return { runtime, engine, renderer, logger, logEntries: entries, manifestUrl };

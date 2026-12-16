@@ -4,14 +4,16 @@ class App {
     _replies = 0
     var saved = Storage.get("note")
     UI.set("counter", "0")
-    UI.set("status", "Ready")
+    UI.set("status", I18n.t("counter.ready"))
     UI.set("note", saved)
     UI.set("draft", "")
-    UI.set("storageText", saved == "" ? "Stored: (nothing)" : "Stored: " + saved)
+    UI.set("storageText", saved == "" ? I18n.t("notes.storedNothing") : I18n.t("notes.stored") + saved)
     UI.set("sheetOpen", false)
     UI.set("section", "home")
-    UI.set("orderText", "Order: design,budget,launch,inbox")
-    UI.set("reply", "Anything else?")
+    UI.set("orderText", I18n.t("queue.orderPrefix") + "design,budget,launch,inbox")
+    UI.set("reply", I18n.t("chat.initialReply"))
+    UI.set("language", I18n.locale)
+    UI.set("langMessage", I18n.t("lang.message"))
   }
 
   bump() {
@@ -31,7 +33,7 @@ class App {
   }
 
   queueChanged() {
-    UI.set("orderText", "Order: " + UI.get("queueOrder"))
+    UI.set("orderText", I18n.t("queue.orderPrefix") + UI.get("queueOrder"))
     UI.set("status", "Reordered")
   }
 
@@ -41,20 +43,25 @@ class App {
 
   sendReply() {
     _replies = _replies + 1
-    UI.set("reply", "Reply %(_replies)")
+    UI.set("reply", I18n.t("chat.replyPrefix") + "%(_replies)")
+  }
+
+  languageChanged() {
+    I18n.setLocale(UI.get("language"))
+    UI.set("langMessage", I18n.t("lang.message"))
   }
 
   saveNote() {
     var note = UI.get("note")
     Storage.set("note", note)
-    UI.set("storageText", note == "" ? "Stored: (nothing)" : "Stored: " + note)
+    UI.set("storageText", note == "" ? I18n.t("notes.storedNothing") : I18n.t("notes.stored") + note)
     UI.toast("Note saved")
   }
 
   restoreNote() {
     var note = Storage.get("note")
     UI.set("note", note)
-    UI.set("storageText", note == "" ? "Stored: (nothing)" : "Stored: " + note)
+    UI.set("storageText", note == "" ? I18n.t("notes.storedNothing") : I18n.t("notes.stored") + note)
     UI.set("status", "Restored from storage")
   }
 
@@ -62,7 +69,7 @@ class App {
     Storage.clear()
     UI.set("note", "")
     UI.set("draft", "")
-    UI.set("storageText", "Stored: (nothing)")
+    UI.set("storageText", I18n.t("notes.storedNothing"))
     UI.toast("Saved notes cleared")
   }
 

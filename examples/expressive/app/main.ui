@@ -53,7 +53,7 @@
         <text size="15">Open a screen from a button or from a single list item. The window grows out of the pressed rectangle while a scrim darkens behind it, and the header back button replays it in reverse.</text>
       </column>
       <row spacing="10">
-        <button id="openFromButton" to="details">Open from button</button>
+        <button id="openFromButton" variant="tonal" to="details">Open from button</button>
         <button id="openFromHandler" variant="tonal" on-click="openDetails">Open from handler</button>
       </row>
       <list id="motionList">
@@ -63,7 +63,7 @@
       <column spacing="10">
         <text size="18">Show and hide</text>
         <text size="15">UI.show / UI.hide grows and shrinks the element's height and fades its content.</text>
-        <button id="toggleExtra" variant="outlined" on-click="toggleExtra">Show / hide panel</button>
+        <button id="toggleExtra" variant="tonal" on-click="toggleExtra">Show / hide panel</button>
         <column id="extraPanel" spacing="8">
           <text>This panel is expanded and collapsed with UI.show / UI.hide.</text>
           <text size="14">Its height animates, and the text inside fades with it.</text>

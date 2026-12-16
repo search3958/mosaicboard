@@ -2,15 +2,19 @@ class App {
   construct new() {
     UI.set("status", "Ready")
     UI.set("result", "-")
+    // The linear loading loop only shows while a request is in flight.
+    UI.hide("loading")
   }
 
   fetchLocal() {
     UI.set("status", "Loading local test API...")
+    UI.show("loading")
     HTTP.get("../../api/time?timeZone=Asia/Tokyo", "onLocalTime", "onError")
   }
 
   fetchPublic() {
     UI.set("status", "Loading public time API...")
+    UI.show("loading")
     HTTP.get("https://clockoftheworld.com/api/time/Asia/Tokyo", "onTime", "onError")
   }
 
@@ -23,6 +27,7 @@ class App {
   }
 
   showTime(body, source) {
+    UI.hide("loading")
     var dateTime = extract(body, "dateTime")
     if (dateTime == "") dateTime = extract(body, "datetime")
     var zone = extract(body, "timeZone")
@@ -37,6 +42,7 @@ class App {
   }
 
   onError(message) {
+    UI.hide("loading")
     UI.set("status", "Error: " + message)
     UI.set("result", "-")
   }

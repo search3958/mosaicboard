@@ -2,13 +2,14 @@
   <column padding="16" spacing="12">
     <text size="22">HTTP.get time demo</text>
     <text size="13">Fetches the current time asynchronously from Wren with HTTP.get(url, onSuccess, onError).</text>
+    <progress id="loading" variant="linear"/>
     <card padding="16" spacing="8">
       <text id="status" bind="status">Ready</text>
       <text id="result" bind="result" size="18">-</text>
     </card>
     <row spacing="8">
       <button id="fetchLocal" on-click="fetchLocal">Fetch local test API</button>
-      <button id="fetchPublic" on-click="fetchPublic">Fetch public time API</button>
+      <button id="fetchPublic" variant="tonal" on-click="fetchPublic">Fetch public time API</button>
     </row>
     <text size="12">Local: ../../api/time?timeZone=Asia/Tokyo (relative to manifest.json; served by tools/serve.mjs)</text>
     <text size="12">Public: https://clockoftheworld.com/api/time/Asia/Tokyo</text>

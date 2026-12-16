@@ -8,7 +8,7 @@
       <text id="greeting" bind="greeting">Hello</text>
       <row spacing="8">
         <button id="sayHello" on-click="sayHello">Say hello</button>
-        <button id="toggleExtra" on-click="toggleExtra">Show / hide extra</button>
+        <button id="toggleExtra" variant="tonal" on-click="toggleExtra">Show / hide extra</button>
         <chip id="chip" on-click="chipClicked">Clickable chip</chip>
         <badge id="badge" bind="badge">new</badge>
       </row>
@@ -53,7 +53,7 @@
       <text id="volumeText" bind="volumeText">Volume: 30</text>
       <progress id="upload" bind="progress" max="100" value="0"/>
       <row spacing="8">
-        <button id="advanceProgress" on-click="advanceProgress">Advance progress</button>
+        <button id="advanceProgress" variant="tonal" on-click="advanceProgress">Advance progress</button>
         <progress id="spinner" indeterminate="true"/>
         <text>Working…</text>
       </row>

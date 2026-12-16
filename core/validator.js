@@ -47,7 +47,7 @@ export const COMPONENTS = Object.freeze({
   option: { kind: 'leaf', allowsText: true, required: ['value'], attrs: ['value', 'selected'] },
 
   // Feedback -----------------------------------------------------------------
-  progress: { kind: 'leaf', allowsText: false, attrs: ['id', 'bind', 'value', 'max', 'indeterminate', 'width', 'height'] },
+  progress: { kind: 'leaf', allowsText: false, attrs: ['id', 'bind', 'value', 'max', 'indeterminate', 'variant', 'width', 'height'] },
 
   // Material 3 Expressive widgets --------------------------------------------
   list: { kind: 'container', allowsText: false, childrenOnly: ['list-item'], attrs: ['id', 'bind', 'sortable', 'on-change', 'width', 'height', 'padding'] },
@@ -143,6 +143,7 @@ const BOOLEAN_ATTRS = new Set(['checked', 'selected', 'indeterminate', 'open', '
 const COLOR_ATTRS = new Set(['primary']);
 const BACK_MODES = new Set(['auto', 'true', 'false']);
 const BUTTON_VARIANTS = new Set(['filled', 'tonal', 'outlined', 'text', 'elevated']);
+const PROGRESS_VARIANTS = new Set(['circular', 'linear']);
 const BUTTON_SIZES = new Set(['xs', 's', 'm', 'l', 'xl']);
 const TRANSITIONS = new Set(['smooth', 'fullscreen', 'instant']);
 const CARET_MODES = new Set(['native', 'smooth']);
@@ -409,6 +410,14 @@ export function validateUiTree(root, { file = '<ui>' } = {}) {
             node,
             name,
             `Attribute 'back' on <${node.tag}> must be "auto", "true" or "false", got "${value}"`,
+          );
+        }
+      } else if (name === 'variant' && node.tag === 'progress') {
+        if (!PROGRESS_VARIANTS.has(value)) {
+          throw invalidAttr(
+            node,
+            name,
+            `Attribute 'variant' on <progress> must be "circular" or "linear", got "${value}"`,
           );
         }
       } else if (name === 'variant') {

@@ -57,6 +57,6 @@ Imports:
 
 - `env.mb_host_output(ptr, len)` — write callback (`System.print`).
 - `env.mb_host_error(type, modulePtr, moduleLen, line, msgPtr, msgLen)` — compile/runtime/stack-trace diagnostics.
-- `env.mb_host_ui(op, aPtr, aLen, bPtr, bLen, kindPtr, kindLen, outPtr, outCap)` — UI API bridge (op 0..8 = set, get, show, hide, navigate, alert, log, back, canBack). Returns bytes written to `out` for `get` / `canBack`, 0 for others, or -1 after writing a NUL-terminated error message (the C side then calls `wrenAbortFiber`).
+- `env.mb_host_ui(op, aPtr, aLen, bPtr, bLen, kindPtr, kindLen, outPtr, outCap)` — UI / Storage / I18n API bridge (op 0..8 = set, get, show, hide, navigate, alert, log, back, canBack; 9 = toast; 10..13 = storage set/get/remove/clear; 14..17 = I18n locale/setLocale/t/has). Returns bytes written to `out` for string/boolean-returning ops, 0 for others, or -1 after writing a NUL-terminated error message (the C side then calls `wrenAbortFiber`).
 - `env.mb_host_http(urlPtr, urlLen, okPtr, okLen, errPtr, errLen, outPtr, outCap)` — starts an asynchronous HTTP GET from the host; returns 0 on scheduling, or -1 after writing a NUL-terminated error message. The host later invokes the App callbacks through `mb_wren_call_string`.
 - `wasi_snapshot_preview1.clock_time_get`, `wasi_snapshot_preview1.poll_oneoff` — stubbed in JS (clock uses `Date.now()` nanoseconds).

@@ -4,8 +4,8 @@
     <input id="settingsNote" bind="note" placeholder="Shared note (settings)"/>
     <text bind="note">-</text>
     <row spacing="8">
-      <button id="backFromSettings" on-click="goBack">Back (UI.back)</button>
-      <button id="homeFromSettings" on-click="goHome">Home (navigate)</button>
+      <button id="backFromSettings" variant="tonal" on-click="goBack">Back (UI.back)</button>
+      <button id="homeFromSettings" variant="tonal" on-click="goHome">Home (navigate)</button>
     </row>
     <text bind="historyText">Can go back: false</text>
   </column>

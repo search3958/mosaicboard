@@ -4,9 +4,9 @@
     <text bind="note">-</text>
     <text id="detailsWidgetCount" bind="widgetCount">0</text>
     <row spacing="8">
-      <button id="detailsToSettings" on-click="openSettings">Open settings</button>
-      <button id="backFromDetails" on-click="goBack">Back (UI.back)</button>
-      <button id="homeFromDetails" on-click="goHome">Home (navigate)</button>
+      <button id="detailsToSettings" variant="tonal" on-click="openSettings">Open settings</button>
+      <button id="backFromDetails" variant="tonal" on-click="goBack">Back (UI.back)</button>
+      <button id="homeFromDetails" variant="tonal" on-click="goHome">Home (navigate)</button>
     </row>
     <text bind="historyText">Can go back: false</text>
   </column>

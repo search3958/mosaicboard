@@ -79,8 +79,9 @@ function clamp(value, min, max) {
 }
 
 /**
- * A scrim between two screens. For `smooth` it carries the depth effect: the
- * outgoing screen darkens *and* blurs behind the expanding card.
+ * A scrim between two screens. For `smooth` it darkens the outgoing screen
+ * (which also shrinks behind the expanding screen). It never blurs: depth
+ * comes from scale and darkness only.
  */
 export function createScrim(doc) {
   const scrim = doc.createElement('div');
@@ -88,6 +89,8 @@ export function createScrim(doc) {
   scrim.setAttribute('aria-hidden', 'true');
   scrim.hidden = false;
   scrim.style.opacity = '0';
+  scrim.style.backdropFilter = 'none';
+  scrim.style.webkitBackdropFilter = 'none';
   return scrim;
 }
 
@@ -110,20 +113,68 @@ export function insetCss(insets, radius = 0) {
   return `inset(${px(insets.top)} ${px(insets.right)} ${px(insets.bottom)} ${px(insets.left)} round ${Math.round(radius)}px)`;
 }
 
+/** The screen behind a `smooth` transition rests at this scale while covered. */
+export const SMOOTH_BACK_SCALE = 0.94;
+/** Opening and closing smooth transitions share one duration so reverse matches. */
+export const SMOOTH_DURATION = DURATION.transform;
+
+/** Geometry of a smooth screen/dialog expansion from a pressed element. */
+export function smoothGeometry(rect, view = viewport(), radius = 16) {
+  const width = clamp(rect.width, 1, view.width);
+  const height = clamp(rect.height, 1, view.height);
+  const x = clamp(rect.x, 0, view.width - width);
+  const y = clamp(rect.y, 0, view.height - height);
+  const cx = x + width / 2;
+  const cy = y + height / 2;
+  // Uniform scale matched to the pressed element's long side: the aspect
+  // ratio of the expanding screen is never distorted.
+  const longSide = Math.max(width, height);
+  const viewLongSide = Math.max(view.width, view.height);
+  const scale = clamp(longSide / viewLongSide, 0.02, 1);
+  const dx = cx - view.width / 2;
+  const dy = cy - view.height / 2;
+  // The crop lives in the (untransformed) local coordinate space of the
+  // screen; once the transform is applied it lands exactly on the pressed rect.
+  const halfW = width / (2 * scale);
+  const halfH = height / (2 * scale);
+  const insets = {
+    top: Math.max(0, view.height / 2 - halfH),
+    right: Math.max(0, view.width / 2 - halfW),
+    bottom: Math.max(0, view.height / 2 - halfH),
+    left: Math.max(0, view.width / 2 - halfW),
+  };
+  const localRadius = radius > 0 ? radius / scale : 0;
+  return {
+    rect: { x, y, width, height },
+    scale,
+    dx,
+    dy,
+    insets,
+    radius: localRadius,
+    transform: `translate(${Math.round(dx * 100) / 100}px, ${Math.round(dy * 100) / 100}px) scale(${Math.round(scale * 10000) / 10000})`,
+    clipPath: insetCss(insets, localRadius),
+    fullTransform: 'translate(0px, 0px) scale(1)',
+    fullClipPath: insetCss({ top: 0, right: 0, bottom: 0, left: 0 }, 0),
+  };
+}
+
 /**
  * Opening half of a screen transition.
  *
- * smooth: the new screen is full size and starts clipped to the exact rectangle
- *   of the pressed button / list row. The clip is resolved (never scaled, so
- *   nothing is squashed) while the outgoing screen darkens and blurs behind it.
+ * smooth: the new screen starts scaled to the pressed element's long side,
+ *   centred on the pressed element and cropped to it, then expands/moves to
+ *   full screen while the crop resolves. The outgoing screen shrinks to 0.94
+ *   and darkens behind it (no blur). Its content blur/fade starts on the very
+ *   same frame as the transform.
  * fullscreen: the new screen starts with its horizontal centre on the right
- *   edge and its left half cropped, then slides to centre while the crop
- *   resolves; the outgoing screen dims behind it.
+ *   edge and its left half cropped, then slides to centre while the outgoing
+ *   screen slides 50vw to the left and dims.
  * instant: nothing is animated (the caller swaps immediately).
  *
+ * `behind` is the outgoing screen kept under the new one during the swap.
  * Returns the primary Animation (or null when nothing animated).
  */
-export function enterScreen(windowEl, { mode = 'smooth', origin = null, scrim = null } = {}) {
+export function enterScreen(windowEl, { mode = 'smooth', origin = null, scrim = null, behind = null } = {}) {
   if (!windowEl) return null;
   if (mode === 'instant') return null;
   windowEl.classList.add('mb-transform-running');
@@ -140,40 +191,62 @@ export function enterScreen(windowEl, { mode = 'smooth', origin = null, scrim = 
   const view = viewport();
   const rect = origin.rect ?? origin;
   const radius = Math.min(origin.radius ?? 20, 28);
-  const windowsAbove = windowEl._mbLayerAbove ?? null;
-
   let animation;
+
   if (mode === 'fullscreen') {
+    const options = { duration: DURATION.transform, easing: EASING.emphasizedIn, fill: 'both' };
     animation = animate(windowEl, [
       { transform: 'translateX(50%)', clipPath: 'inset(0px 0px 0px 50%)' },
       { transform: 'translateX(0%)', clipPath: 'inset(0px 0px 0px 0%)' },
-    ], { duration: DURATION.transform, easing: EASING.emphasizedIn });
-    if (windowsAbove) {
-      animate(windowsAbove, [{ filter: 'brightness(1)' }, { filter: 'brightness(0.72)' }], {
-        duration: DURATION.transform, easing: EASING.standard,
-      });
+    ], options);
+    if (behind) {
+      animate(behind, [
+        { transform: 'translateX(0%)', filter: 'brightness(1)' },
+        { transform: 'translateX(-50%)', filter: 'brightness(0.72)' },
+      ], options);
     }
   } else {
-    const insets = cropInsets(rect, view);
+    const geo = smoothGeometry(rect, view, radius);
+    const options = { duration: SMOOTH_DURATION, easing: EASING.emphasizedIn, fill: 'both' };
     animation = animate(windowEl, [
-      { clipPath: insetCss(insets, radius), opacity: 0.35 },
-      { clipPath: insetCss({ top: 0, right: 0, bottom: 0, left: 0 }, 0), opacity: 1 },
-    ], { duration: DURATION.transform + 40, easing: EASING.emphasizedIn });
+      { transform: geo.transform, clipPath: geo.clipPath, opacity: 1 },
+      { transform: geo.fullTransform, clipPath: geo.fullClipPath, opacity: 1 },
+    ], options);
+    // Blur and fade begin together with the transform (delay 0, same start),
+    // and `fill: both` applies the first frame before the first paint so the
+    // content never flashes at full opacity.
     const content = windowEl.querySelector('.mb-window-content');
     if (content) {
-      animate(content, [
-        { opacity: 0.3, filter: 'blur(3px)' },
+      const contentAnimation = animate(content, [
+        { opacity: 0, filter: 'blur(4px)' },
         { opacity: 1, filter: 'blur(0px)' },
-      ], { duration: DURATION.standard, delay: 70, easing: EASING.standard });
+      ], { ...options });
+      onFinish(contentAnimation, () => {
+        try { contentAnimation.cancel(); } catch { /* ignore */ }
+      });
+    }
+    if (behind) {
+      const behindAnimation = animate(behind, [
+        { transform: 'scale(1)' },
+        { transform: `scale(${SMOOTH_BACK_SCALE})` },
+      ], { ...options });
+      onFinish(behindAnimation, () => {
+        try { behindAnimation.cancel(); } catch { /* ignore */ }
+      });
     }
     if (scrim) {
       animate(scrim, [
-        { opacity: 0, backdropFilter: 'blur(0px)' },
-        { opacity: 1, backdropFilter: 'blur(6px)' },
-      ], { duration: DURATION.transform, easing: EASING.standard });
+        { opacity: 0 },
+        { opacity: 1 },
+      ], { ...options });
     }
   }
-  onFinish(animation, done);
+  // Release the forwards fill once the transition lands so a finished
+  // animation never lingers on the mounted screen.
+  onFinish(animation, () => {
+    try { animation.cancel(); } catch { /* ignore */ }
+    done();
+  });
   if (!animation) done();
   return animation;
 }
@@ -181,8 +254,10 @@ export function enterScreen(windowEl, { mode = 'smooth', origin = null, scrim = 
 /**
  * Closing half of a screen transition. The outgoing screen is still mounted
  * above the incoming one while this plays; the caller removes it afterwards.
+ * `behind` is the incoming (parent) screen that must come back from the
+ * dimmed/shrunk resting state on the exact same timeline and easing.
  */
-export async function leaveScreen(windowEl, { mode = 'smooth', origin = null, scrim = null } = {}) {
+export async function leaveScreen(windowEl, { mode = 'smooth', origin = null, scrim = null, behind = null } = {}) {
   if (!windowEl || mode === 'instant') return;
   if (prefersReducedMotion()) {
     fade(windowEl, [1, 0], DURATION.fast);
@@ -193,29 +268,71 @@ export async function leaveScreen(windowEl, { mode = 'smooth', origin = null, sc
   const view = viewport();
   let animation;
   if (mode === 'fullscreen') {
+    const options = { duration: DURATION.transform, easing: EASING.close, fill: 'both' };
     animation = animate(windowEl, [
       { transform: 'translateX(0%)', clipPath: 'inset(0px 0px 0px 0%)' },
       { transform: 'translateX(50%)', clipPath: 'inset(0px 0px 0px 50%)' },
-    ], { duration: DURATION.standard + 40, easing: EASING.close });
+    ], options);
+    if (behind) {
+      const behindAnimation = animate(behind, [
+        { transform: 'translateX(-50%)', filter: 'brightness(0.72)' },
+        { transform: 'translateX(0%)', filter: 'brightness(1)' },
+      ], options);
+      onFinish(behindAnimation, () => {
+        try { behindAnimation.cancel(); } catch { /* ignore */ }
+      });
+    }
   } else if (origin) {
-    const insets = cropInsets(origin.rect ?? origin, view);
-    const radius = Math.min(origin.radius ?? 20, 28);
+    const geo = smoothGeometry(origin.rect ?? origin, view, Math.min(origin.radius ?? 20, 28));
+    // Reverse playback: every layer shares this one timing/easing object so the
+    // background recovery is locked to the shrinking screen frame for frame.
+    const options = { duration: SMOOTH_DURATION, easing: EASING.close, fill: 'both' };
     animation = animate(windowEl, [
-      { clipPath: insetCss({ top: 0, right: 0, bottom: 0, left: 0 }, 0), opacity: 1 },
-      { clipPath: insetCss(insets, radius), opacity: 0.6 },
-    ], { duration: DURATION.standard + 40, easing: EASING.close });
+      { transform: geo.fullTransform, clipPath: geo.fullClipPath, opacity: 1 },
+      { transform: geo.transform, clipPath: geo.clipPath, opacity: 1 },
+    ], options);
+    const content = windowEl.querySelector('.mb-window-content');
+    if (content) {
+      animate(content, [
+        { opacity: 1, filter: 'blur(0px)' },
+        { opacity: 0, filter: 'blur(4px)' },
+      ], { ...options });
+    }
+    if (behind) {
+      const behindAnimation = animate(behind, [
+        { transform: `scale(${SMOOTH_BACK_SCALE})` },
+        { transform: 'scale(1)' },
+      ], { ...options });
+      onFinish(behindAnimation, () => {
+        try { behindAnimation.cancel(); } catch { /* ignore */ }
+      });
+    }
   } else {
-    animation = fade(windowEl, [1, 0], DURATION.standard);
+    const options = { duration: DURATION.transform, easing: EASING.close, fill: 'both' };
+    animation = animate(windowEl, [
+      { opacity: 1 },
+      { opacity: 0 },
+    ], options);
+    if (behind) {
+      const behindAnimation = animate(behind, [
+        { transform: `scale(${SMOOTH_BACK_SCALE})` },
+        { transform: 'scale(1)' },
+      ], options);
+      onFinish(behindAnimation, () => {
+        try { behindAnimation.cancel(); } catch { /* ignore */ }
+      });
+    }
   }
   if (scrim) {
-    // The closing half starts from the dimmed + blurred state the opening half
-    // ended in, then resolves it away.
     animate(scrim, [
-      { opacity: 1, backdropFilter: 'blur(6px)' },
-      { opacity: 0, backdropFilter: 'blur(0px)' },
-    ], { duration: DURATION.standard, easing: EASING.close });
+      { opacity: 1 },
+      { opacity: 0 },
+    ], { duration: mode === 'fullscreen' ? DURATION.transform : SMOOTH_DURATION, easing: EASING.close, fill: 'both' });
   }
   await finished(animation);
+  if (animation) {
+    try { animation.cancel(); } catch { /* ignore */ }
+  }
   windowEl.classList.remove('mb-transform-running');
 }
 
