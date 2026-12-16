@@ -968,6 +968,33 @@ def main():
             shoot(page, 'brand-theme.png')
             results['brand_theme'] = {'primary': theme['primary'], 'button_bg': button_bg}
 
+            # --- Reduced motion: same flows, no animation ---
+            reduced = browser.new_context(viewport={'width': 960, 'height': 720}, reduced_motion='reduce')
+            reduced_page = reduced.new_page()
+            reduced_errors = []
+            reduced_page.on('pageerror', lambda e: reduced_errors.append(str(e)))
+            reduced_page.goto(BASE + '/web/?app=../examples/expressive/manifest.json')
+            reduced_page.wait_for_selector('.app-root > .mb-window')
+            reduced_page.locator('.mb-tab', has_text='Motion').click()
+            reduced_page.wait_for_timeout(80)
+            animation_count = reduced_page.evaluate(
+                "() => document.querySelector('.mb-tab-indicator').getAnimations().length")
+            assert animation_count == 0, f'reduced motion should skip animations (got {animation_count})'
+            reduced_page.locator('[data-mb-id="openFromButton"]').click()
+            reduced_page.wait_for_function(
+                "() => document.querySelector('.mb-window-title')?.textContent === 'Details'")
+            assert reduced_page.evaluate("!!document.querySelector('.mb-window.mb-transform-running')") is False
+            reduced_page.locator('.mb-window-back').click()
+            reduced_page.wait_for_function(
+                "() => document.querySelector('.mb-window-title')?.textContent === 'Expressive'")
+            reduced_page.locator('[data-mb-id="toggleExtra"]').scroll_into_view_if_needed()
+            reduced_page.locator('[data-mb-id="toggleExtra"]').click()
+            reduced_page.wait_for_timeout(60)
+            assert reduced_page.evaluate("document.querySelector('[data-mb-id=\"extraPanel\"]').hidden") is True
+            assert reduced_errors == [], reduced_errors
+            reduced.close()
+            results['reduced_motion'] = {'animations': 0, 'instant_show_hide': True, 'navigation': True}
+
             browser.close()
 
         print(json.dumps({

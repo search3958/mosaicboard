@@ -336,6 +336,7 @@ python3 tests/e2e/browser_check.py  # ブラウザ E2E（要 Playwright + Chromi
   - エラー表示: 構文エラー、未定義ハンドラ、実行時エラー、manifest 欠落
   - **Expressive**: ブランドカラー `#449966` と補助グレー `#5F5F5F` の適用、新コンポーネント 16 種の描画、写真付きカード（画像がカード幅いっぱい・`object-fit: cover`・角丸 28px）、タブ（インジケータが移動・aria-selected・`panel` の自動開閉）、リスト（行クリック・連結 0px ギャップ・角丸 24px）、アコーディオン（高さの途中値→開き切る・再折りたたみ）、**コンテナ拡大遷移**（ボタン起点 / リスト項目起点 / ヘッダー戻るの逆再生を、実行中の WAAPI キーフレームの始点・終点と途中のバウンディングで検証）、**`<window primary>` による配色上書き**（`#3A6DF0`）と戻った後の `#449966` 復帰、サイドバー（スライド・スクリム・Escape・`aria-hidden`・状態同期）、拡張 FAB（3 アクション・ステガー・実行後に閉じる）、独自プルダウン（4 項目・アニメーション・キーボード / マウス / Escape）、独自チェックボックス（`mb-checkbox-on`・パス描画・リップル）、ラジオ、スイッチ、show/hide の高さアニメーション
   - **Brand theme**: `manifest.json` の `theme.primary`（`#B24A00`）がボタン・タブ・チェック・FAB に反映され、トーンが既定と異なること
+  - **Reduced motion**: `prefers-reduced-motion: reduce` のコンテキストではアニメーションが 0 件になり、遷移・show/hide が即時反映されること
 - スクリーンショット（`docs/screenshots/`）:
   `expressive.png`, `expressive-motion.png`, `expressive-controls.png`, `expressive-details.png`, `expressive-accordion.png`, `expressive-sidebar.png`, `expressive-fab.png`, `expressive-select.png`, `brand-theme.png`, `counter.png`, `showcase.png`, `showcase-dialog.png`, `showcase-settings.png`, `components.png`, `components-controls.png`, `dialog.png`, `navigation.png`, `navigation-details.png`, `http-time-local.png`, `http-time.png`, `error-parse.png`, `error-handler.png`, `error-runtime.png`
 
