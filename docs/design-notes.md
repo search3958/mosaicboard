@@ -58,9 +58,11 @@ Renderer インターフェース ──▶ renderer/web/web-renderer.js（DOM �
 | `core/http.js` | `HTTP.get` のホスト側実装。`fetch` GET、15 秒タイムアウト、非 2xx / ネットワークエラーの正規化。 |
 | `core/wren-engine.js` | 公式 Wren VM (wasm) との文字列受け渡し、UI/HTTP API ブリッジ、Wren エラーの構造化。 |
 | `core/runtime.js` | manifest 読み込み、起動、状態・イベント・Wren・Renderer の接続、画面遷移・履歴・埋め込み・HTTP 完了処理、エラー報告。DOM 非依存。 |
-| `renderer/web/web-renderer.js` | UI ツリーを DOM へ変換。ネイティブ要素へのマッピング、入力同期、対象要素のみ更新、独自モーダルダイアログ。 |
+| `renderer/web/web-renderer.js` | UI ツリーを DOM へ変換。ネイティブ要素へのマッピング、入力同期、対象要素のみ更新、独自モーダルダイアログ、各ウィジェット（リスト / アコーディオン / プルダウン / サイドバー / FAB / タブ / 写真付きカード / 独自チェック・ラジオ・スイッチ）、コンテナ拡大遷移。 |
+| `renderer/web/theme.js` | ブランドカラーから Material 3 のトーンを導出する純粋関数と CSS 変数の適用。DOM 非依存（単体テスト対象）。 |
+| `renderer/web/motion.js` | Web Animations API によるモーション（遷移・展開・フェード・リップル・チェック描画）。`prefers-reduced-motion` を尊重。 |
 | `wren/bridge.c` | C ブリッジ。VM 生成、`UI` / `HTTP` foreign static メソッド、`mb_wren_*` エクスポート。 |
-| `web/app.js`, `web/index.html`, `web/style.css` | ブラウザ起動用シェル（Examples ▾ ランチャー、Material 2 風 CSS）。`?app=` で manifest を指定。 |
+| `web/app.js`, `web/index.html`, `web/style.css` | ブラウザ起動用シェル（Examples ▾ ランチャー、Material 3 Expressive の CSS）。`?app=` で manifest を指定。 |
 
 Renderer は UI ファイルも Wren も解析しない。Runtime は DOM に触れない。他プラットフォーム向け Renderer は
 `mount(tree, callbacks)` / `updateElement(node, patch)` / `showAlert(message)` / `showError(error)` / `destroy()` を実装すれば差し替えられる。
@@ -73,11 +75,11 @@ Renderer は UI ファイルも Wren も解析しない。Runtime は DOM に触
 
 | コンポーネント | 種類 | 許可属性 | 対応元・備考 |
 |---|---|---|---|
-| `window` | コンテナ（ルート専用） | `title` | Web では標準で全画面 |
+| `window` | コンテナ（ルート専用） | `title`, `primary`, `back` | Web では標準で全画面。`primary` は画面単位のブランドカラー、`back` は `auto`/`true`/`false` |
 | `column` / `row` | コンテナ | `id`, `width`, `height`, `padding`, `spacing` | LinearLayout 縦 / 横 |
 | `scroll` | コンテナ | `id`, `width`, `height`, `padding`, `spacing` | ScrollView |
 | `frame` | コンテナ | `id`, `width`, `height`, `padding` | FrameLayout（子を重ね配置） |
-| `card` | コンテナ | `id`, `width`, `height`, `padding`, `spacing` | CardView |
+| `card` | コンテナ | `id`, `width`, `height`, `padding`, `spacing` | CardView。直下の `image` を端まで広げて写真付きカードにする |
 | `grid` | コンテナ | `id`, `width`, `height`, `padding`, `spacing`, `columns` | GridLayout（`columns` は正の整数） |
 | `divider` | リーフ | `id`, `width`, `height` | 区切り線 |
 | `embed` | リーフ | `id`, `screen`（必須）, `width`, `height` | 別画面の `<window>` を埋め込む |
@@ -85,7 +87,7 @@ Renderer は UI ファイルも Wren も解析しない。Runtime は DOM に触
 | `text` | リーフ（テキスト可） | `id`, `bind`, `size`, `width`, `height` | TextView |
 | `badge` | リーフ（テキスト可） | `id`, `bind`, `size`, `width`, `height` | バッジ |
 | `image` | リーフ | `id`, `src`（必須）, `width`, `height` | ImageView |
-| `button` | リーフ（テキスト可） | `id`, `on-click`, `size`, `width`, `height` | Button |
+| `button` | リーフ（テキスト可） | `id`, `on-click`, `to`, `toggle`, `variant`, `size`, `width`, `height` | Button。`variant` は filled/tonal/outlined/text、`to` は遷移、`toggle` は開閉 |
 | `chip` | リーフ（テキスト可） | `id`, `on-click`, `size`, `width`, `height` | Chip（クリック可能） |
 | `input` | リーフ | `id`, `bind`, `placeholder`, `size`, `width`, `height`, `on-change` | EditText 1 行 |
 | `textarea` | リーフ（テキスト可） | `id`, `bind`, `placeholder`, `rows`, `size`, `width`, `height`, `on-change` | EditText 複数行。テキスト内容は初期値 |
@@ -97,6 +99,15 @@ Renderer は UI ファイルも Wren も解析しない。Runtime は DOM に触
 | `select` | コンテナ | `id`, `bind`, `size`, `width`, `height`, `on-change` | Spinner。子は `option` のみ |
 | `option` | リーフ（テキスト可） | `value`（必須）, `selected` | `select` 専用 |
 | `progress` | リーフ | `id`, `bind`, `value`, `max`, `indeterminate`, `width`, `height` | ProgressBar（数値進捗バー / 不確定スピナー） |
+| `list` | コンテナ | `id`, `width`, `height`, `padding` | 連結リスト。子は `list-item` のみ |
+| `list-item` | コンテナ（テキスト可） | `id`, `bind`, `on-click`, `to`, `toggle`, `size`, `width`, `height` | 行自体がボタン / 遷移起点 / トグル。子要素は trailing に並ぶ |
+| `accordion` | コンテナ | `id`, `width`, `height`, `padding` | 子は `accordion-item` のみ |
+| `accordion-item` | コンテナ | `id`, `bind`, `title`（必須）, `open`, `on-change` | 高さの伸縮＋中身フェードで開閉。値は開閉の真偽値 |
+| `sidebar` | コンテナ | `id`, `bind`, `open`, `width`, `padding`, `spacing`, `on-change` | 横からスライドインするドロワー（スクリム付き）。値は開閉の真偽値 |
+| `fab` | コンテナ（テキスト可） | `id`, `on-click`, `to`, `size`, `width`, `height` | 浮遊ボタン。`fab-action` を持つと拡張 FAB |
+| `fab-action` | リーフ | `id`, `label`（必須）, `on-click`, `to` | 拡張 FAB の項目 |
+| `tabs` | コンテナ | `id`, `bind`, `size`, `width`, `on-change` | 子は `tab` のみ。インジケータがスライド |
+| `tab` | リーフ（テキスト可） | `value`（必須）, `panel` | `panel="id"` でパネルを自動開閉 |
 
 ### 属性・型の規則
 
@@ -111,7 +122,9 @@ Renderer は UI ファイルも Wren も解析しない。Runtime は DOM に触
 - コメント `<!-- ... -->` は無視。テキストノードは前後空白をトリムし、空なら破棄。
 - ルートは `<window>` 1 個のみ。`window` のネスト不可。コンテナに直接テキスト不可、リーフに要素子不可。
 - `id` の重複、未定義コンポーネント、未定義属性、属性値の不正はすべてエラー（黙って無視しない）。
-- 初期値: `checkbox`/`switch` は `checked`（既定 false）、`radio-group` は `checked` の `radio` の `value`（無ければ先頭）、`select` は `selected` の `option` の `value`（無ければ先頭）、`slider` は `value`（無ければ `min` か 0）、`progress` は `value`（既定 0）、`textarea` はテキスト内容、`input` は空文字。
+- 初期値: `checkbox`/`switch` は `checked`（既定 false）、`radio-group` は `checked` の `radio` の `value`（無ければ先頭）、`select` は `selected` の `option` の `value`（無ければ先頭）、`slider` は `value`（無ければ `min` か 0）、`progress` は `value`（既定 0）、`textarea` はテキスト内容、`input` は空文字。`accordion-item` / `sidebar` は `open`（既定 false＝折りたたみ / 閉）、`tabs` は先頭タブの `value`、`list-item` はテキスト内容。
+- `list-item` は `list` の中、`accordion-item` は `accordion` の中、`tab` は `tabs` の中、`fab-action` は `fab` の中でのみ使える（それ以外は `UI_INVALID_CHILD`）。
+- `to` は画面名、`toggle` / `panel` は要素 id、`primary` は `#RGB` / `#RRGGBB`、`back` は `auto`/`true`/`false`、`variant` は filled/tonal/outlined/text のみ許可。
 
 ### パーサーのエラー（`UI_PARSE_ERROR`）
 
@@ -221,47 +234,54 @@ class HTTP {
   "description": "…（任意）",
   "entry": { "ui": "app/main.ui", "wren": "app/main.wren" },
   "screens": { "settings": "app/settings.ui", "widget": "app/widget.ui" },
+  "theme": { "primary": "#449966" },
   "runtime": { "logLevel": "info", "appClass": "App" }
 }
 ```
 
 - `name` と `entry.ui` / `entry.wren` は必須。未知のフィールドは `MANIFEST_INVALID` で拒否（画面構造やロジックは書けない）。
+- `theme.primary` はアプリのブランドカラー（`#RGB` / `#RRGGBB` のみ、未指定は `#449966`）。`theme` に他のキーは書けない。
 - パスは manifest.json からの相対パス。`assets/` 内の画像参照（`src`）は UI ファイルの場所から、`HTTP.get` の相対 URL は manifest.json の場所から解決。
 
 ## 9. Web Renderer の対応
 
 | UI | DOM | 備考 |
 |---|---|---|
-| `window` | `div.mb-window[role=application]` + `.mb-window-title` + `.mb-window-content` | ルートの `window` は `.app-root`（`position: fixed; inset: 0`）いっぱいに広がる。`title` は 56px のアプリバー |
+| `window` | `div.mb-window[role=application]` + `.mb-window-bar`（`.mb-window-back` + `.mb-window-title`）+ `.mb-window-content` + `.mb-window-overlays` + `.mb-fab-layer` | ルートの `window` は `.app-root`（`position: fixed; inset: 0`）いっぱいに広がる。`title` はアプリバー（64px）、`back` に応じて戻るボタン、`primary` はそのウィンドウ要素の CSS 変数のみ上書き |
 | `column` / `row` | `div.mb-column` / `div.mb-row` | flex 縦/横、`spacing` → `gap`、`padding` → `padding` |
 | `scroll` | `div.mb-scroll` | flex 縦、`overflow: auto` |
 | `frame` | `div.mb-frame` | CSS grid で全子を同じセル（`grid-area: 1 / 1`）に重ねる |
-| `card` | `div.mb-card` | 白サーフェス + elevation 影 + 角丸 4px |
+| `card` | `div.mb-card` | 白サーフェス + 角丸 28px。直下に `image` があると `.mb-card-media`（画像を端まで、残りを `.mb-card-body`） |
 | `grid` | `div.mb-grid` | `columns` → `grid-template-columns: repeat(N, minmax(0, 1fr))` |
 | `divider` | `div.mb-divider[role=separator]` | 1px の区切り線 |
 | `embed` | `div.mb-embed` 内に埋め込み先の `div.mb-window` | 埋め込みウィンドウは枠・影付きのサブウィンドウ表示 |
 | `text` | `span.mb-text` | `textContent` |
 | `badge` | `span.mb-badge` | プライマリー色の小さなバッジ |
-| `button` | `button[type=button].mb-button` | `click` リスナー 1 個 |
+| `button` | `button[type=button].mb-button.mb-button-{variant}` | `click` リスナー 1 個。`variant` で filled / tonal / outlined / text のクラス |
 | `chip` | `button[type=button].mb-chip` | `click` リスナー 1 個 |
 | `input` | `input[type=text].mb-input` | `input` / `change` リスナー。`placeholder` |
 | `textarea` | `textarea.mb-textarea` | `rows`、`input` / `change` リスナー |
-| `checkbox` | `label.mb-checkbox` + `input[type=checkbox]` + ラベル | `change` リスナー |
-| `switch` | `label.mb-switch` + `input[type=checkbox].mb-switch-input` | CSS で Material 風スイッチに装飾 |
-| `radio-group` / `radio` | `div.mb-radio-group` + `label.mb-radio` + `input[type=radio]` | グループの uid から name を生成 |
-| `select` / `option` | `select.mb-select` + `option` | `change` リスナー。`option` に `data-mb-component="option"` |
+| `checkbox` | `label.mb-checkbox` + 透明な `input[type=checkbox]`（全面オーバーレイ）+ `.mb-checkbox-box > svg.mb-checkbox-mark` | 独自描画。チェックは SVG パスの `stroke-dashoffset` 描画、押下時にスプリング＋リップル。`aria`/キーボードはネイティブ input が担保 |
+| `switch` | `label.mb-switch` + 透明な `input` + `.mb-switch-track > .mb-switch-handle` | 独自描画。トラック色とノブ移動を CSS transition |
+| `radio-group` / `radio` | `div.mb-radio-group` + `label.mb-radio` + 透明な `input[type=radio]` + `.mb-radio-circle > .mb-radio-dot` | グループの uid から name を生成。内ドットはスプリングで拡大 |
+| `select` / `option` | `div.mb-select[role=combobox]` + `.mb-select-value` + body 直下の `.mb-menu[role=listbox] > .mb-menu-item[role=option]` | **ネイティブ `<select>` は使わない**。固定配置のメニュー（拡大アニメーション）、↑↓ / Home / End / Enter / Space / Escape / Tab とマウスで選択 |
 | `slider` | `input[type=range].mb-slider` | `min`/`max`/`step`、`input` / `change` リスナー |
 | `progress` | `div.mb-progress[role=progressbar]` + `.mb-progress-track > .mb-progress-bar` または `.mb-progress-spinner` | 不確定は CSS スピナー（回転アニメーション） |
 | `image` | `img.mb-image` | `src` を解決、`alt=""`、`draggable=false` |
 | `space` | `div.mb-space[aria-hidden=true]` | width/height |
+| `list` / `list-item` | `div.mb-list[role=list]` + `div.mb-list-item`（`.mb-label`, `.mb-list-item-trailing`, `.mb-list-item-chevron`） | 連結グループ（角丸 24px、行間 0、行間の 1px 罫線）。`on-click`/`to`/`toggle` がある行は `role=button`・tabindex・Enter/Space 対応 |
+| `accordion` / `accordion-item` | `div.mb-accordion` + `.mb-accordion-header`（`aria-expanded`）+ `.mb-accordion-body > .mb-accordion-content` | ヘッダークリックで高さを伸縮し中身をフェード。開閉状態は要素の `data-open` と `visible` が一致 |
+| `sidebar` | `div.mb-sidebar`（`.mb-sidebar-scrim` + `aside.mb-sidebar-panel[role=dialog]`） | `window` の `.mb-window-overlays` に配置。CSS transition でスライド、スクリムで暗転、Escape・スクリムクリックで閉じる。閉時は `inert` + `aria-hidden` |
+| `fab` / `fab-action` | `div.mb-fab-host` + `.mb-fab-actions > button.mb-fab-action` + `button.mb-fab` | `.mb-fab-layer` に右下固定。`fab-action` を持つと拡張 FAB になり、ステガーで展開・アイコンが 45° 回転 |
+| `tabs` / `tab` | `div.mb-tabs[role=tablist]` + `button.mb-tab[role=tab]` + `.mb-tab-indicator` | インジケータの幅と位置を補間。`panel="id"` のパネルを自動開閉（マウント時は無アニメーション） |
 
-- 各要素に `data-mb-component`, `data-mb-uid`, `data-mb-id` を付与（テスト・デバッグ用）。`radio` / `option` は `data-mb-component` と `data-mb-value` を持つ。
-- 幅・高さ・余白・間隔・文字サイズ・グリッド列数のみインラインスタイルで反映。色・影・角丸などの装飾属性は持たない（見た目は `web/style.css` の Material Design 2 風テーマで統一）。
-- 非表示は `hidden` 属性で切り替え（CSS で `display:none !important`）。
-- `updateElement(node, patch)` は `value` と `visible` だけを対象要素に反映する。`value` は要素種別に応じて `.value` / `.checked` / `.textContent` / プログレスバー幅 / ラジオ選択 / セレクト選択へ反映。
+- 各要素に `data-mb-component`, `data-mb-uid`, `data-mb-id` を付与（テスト・デバッグ用）。`radio` / `option` / `tab` は `data-mb-component` と `data-mb-value` を持つ。
+- 幅・高さ・余白・間隔・文字サイズ・グリッド列数のみインラインスタイルで反映。色・影・角丸などの装飾属性は持たない（見た目は `web/style.css` の Material 3 Expressive テーマと `theme.js` のトーンで統一）。`sidebar` の `width` はパネルに適用する。
+- 非表示は `hidden` 属性で切り替え（CSS で `display:none !important`）。ただし汎用要素の show/hide は高さアニメーションの完了後に `hidden` を立て、表示時は `hidden` を外してから高さを広げる。`accordion-item` / `sidebar` は `visible` を開閉状態として扱う。
+- `updateElement(node, patch)` は `value` と `visible` だけを対象要素に反映する。`value` は要素種別に応じて `.value` / `.checked` / `.textContent` / プログレスバー幅 / ラジオ選択 / プルダウンの表示値 / タブ選択へ反映する。
 - `mount` した DOM のルートは状態更新で差し替えない（部分更新のため要素の同一性が保たれる）。
 - `UI.alert` は `document.body` に `.mb-dialog-backdrop` + `div.mb-dialog[role=alertdialog][aria-modal=true]`（タイトル・本文・OK ボタン）を追加する独自モーダル。OK ボタン、Enter、Escape で閉じ、フォーカスを OK に移す。連続呼び出しはキュー表示。`window.alert()` は使用しない。`destroy()` で開いているダイアログとキューを破棄する。
-- `web/style.css` は Material Design 2 風の落ち着いたテーマ（プライマリー `#1976d2`、白サーフェス、4px 角丸、elevation 1/2/4/24 の控えめな影、Material 風ボタン・入力欄・スイッチ・チェックボックス・ラジオ・スライダー・セレクト・進捗・チップ・バッジ・ダイアログ）。
+- `web/style.css` は Material 3 Expressive のテーマ。色は `--mb-*` 変数（`theme.js` が要素へ設定）だけを参照し、既定値はブランドカラー `#449966` から導出したもの。大きな角丸（カード 28px / グループ 24px / 入力 16px / ボタンはピル）、白サーフェス＋薄いアウトライン、補助文字は無彩色グレー。グラデーションやガラス調の装飾は使わない。
 - `web/index.html` の右上に **Examples ▾** フローティングランチャーがあり、全 Example へ切り替えられる（現在の Example をハイライト）。
 
 ## 10. 未実装・未検証（Phase 4 以降 / 残課題）
@@ -269,7 +289,11 @@ class HTTP {
 - **Phase 4 Android Renderer**（Kotlin + Jetpack Compose、JNI での Wren VM 組み込み、実機テスト）: 未実装。
 - **Phase 5 iOS Renderer**（SwiftUI、C ブリッジ、実機テスト）: 未実装。
 - **no_std 環境**: 未実装（上記 1 節に調査メモのみ）。
-- **Phase 6 拡張の残り**: 動的リスト生成、永続化、`Platform.*` API、画面遷移アニメーション・パラメータ渡し、画像以外のアセット管理は未実装。
+- **Phase 6 拡張の残り**: 動的リスト生成、永続化、`Platform.*` API、画面遷移パラメータ渡し、画像以外のアセット管理は未実装（画面遷移アニメーションは Web Renderer のみ実装済み）。
+- 遷移アニメーションの戻り先は「遷移時に記録した画面座標」であり、戻り先画面のスクロール位置は復元しない（同じ矩形へ縮む）。画面ごとのスクロール位置保持は未実装。
+- アニメーションは Web Animations API 依存。`prefers-reduced-motion: reduce` では即時反映。他ブラウザ（Safari / Firefox）とモバイル実機での挙動は未検証。
+- `<tab panel="...">` のパネル開閉は Renderer が所有するため、同じパネルを Wren の `UI.show`/`UI.hide` と併用すると状態がずれる可能性がある（併用しない前提）。
+- `sidebar` は `window` 直下、`fab` は `window` 直下（右下固定）に置く前提。埋め込みウィンドウ内の `sidebar` はそのウィンドウ内に重なる。
 - 埋め込み画面は UI ファイルのみを持ち、エントリーの `App` クラスのロジックと状態を共有する（埋め込み専用 Wren・独立状態は未対応）。
 - Wren からの動的要素生成・削除は無し（固定ツリーに対する値変更・表示切替・画面遷移・埋め込みのみ）。
 - 属性の動的変更（例: placeholder を後から変える）は未対応（Renderer は `attrs` パッチを拒否）。
@@ -282,7 +306,7 @@ class HTTP {
 
 ## 11. テストと検証結果
 
-- 単体テスト: Node 22 の `node --test tests/*.test.mjs`、**85 件すべてパス**。
+- 単体テスト: Node 22 の `node --test tests/*.test.mjs`、**103 件すべてパス**。
   - `parser.test.mjs` — 正常解析、終了タグ不一致、未閉鎖、属性構文、エンティティ、コメント、構造エラー
   - `validator.test.mjs` — 未定義コンポーネント/属性、属性値、id 重複、ルート/子規則
   - `state.test.mjs` — 定義/取得/更新、通知の抑制、購読解除、未定義・型不一致エラー
@@ -292,6 +316,8 @@ class HTTP {
   - `components.test.mjs` — 全新コンポーネントの検証・不正属性/子規則、型付き初期状態、文字列入力/textarea、checkbox/switch（真偽値）、radio-group/select、slider/progress（数値）、バッジ、未束縛要素の型検査、非値要素の拒否、show/hide、`on-change` ハンドラ検証、components Example の操作
   - `navigation.test.mjs` — navigation Example の埋め込み共有状態・イベント解除・履歴（main→details→settings→details→main）・再構築、`UI.back`/`UI.canBack` と空履歴エラー、遷移/戻り失敗時の旧画面・履歴維持、埋め込みの画面不明・ファイル欠落・ハンドラ欠落・id 重複・バインド型衝突・循環・深さ制限
   - `http.test.mjs` — `UI.back`/`UI.canBack`/`HTTP.get` の Wren 転送、1 引数コールバック、非同期成功（ローカル HTTP サーバー）、404/ネットワークエラーの `onError`、`onError` なしの `HTTP_ERROR` 報告、コールバック内エラーと `UI.navigate`、ハンドラ/スキーム検証、相対 URL 解決、`dispose` 後の無視、http-time Example の本番形式（整形 JSON）・ローカル形式パース
+  - `expressive.test.mjs` — 新コンポーネント 11 種の検証（親子規則・必須属性・`to`/`toggle`/`panel`/`primary`/`back`/`variant`/`open` の値検証 18 ケース）、`theme` の manifest 検証、初期状態（アコーディオン折りたたみ・サイドバー閉・タブ先頭）、`toggle` による bound state の開閉と `on-change`、アコーディオン開閉と `UI.set` の真偽値、`list-item`/`button` の `to` 遷移と `UI.back`、タブの値更新、存在しない toggle 先・遷移先のエラー報告、expressive / brand-theme Example の起動と操作
+  - `theme.test.mjs` — ブランドカラーのパース（`#RGB`/`#RRGGBB`）、トーン導出（コンテナ・背景・グレー）、別 primary での配色差とコントラスト、CSS 変数の網羅、`mix` の境界
 - ブラウザ E2E（Chromium headless + Playwright、`tests/e2e/browser_check.py`、全項目パス）:
   - 全画面ウィンドウ: `.app-root > .mb-window` がビューポート全体（例: 960×720、x=0、y=0）を覆うこと
   - ランチャー: **Examples ▾** を開閉でき、各 Example へのリンクと現在ページのハイライトがあること
@@ -302,6 +328,60 @@ class HTTP {
   - Navigation & embed: 埋め込みウィンドウ（`.mb-window` 2 個、タイトル `Embedded widget`）、共有状態の双方向同期（widget→main / main→widget）、履歴（main→details→settings→details→main）、各遷移後の再構築と状態保持、破棄済み旧埋め込みボタンのクリックでハンドラが呼ばれないこと
   - HTTP time: ローカル `/api/time?timeZone=Asia/Tokyo` から取得して表示、公開 API `https://clockoftheworld.com/api/time/Asia/Tokyo` から実際に取得して現在時刻を表示（この環境の Chromium から成功を確認）
   - エラー表示: 構文エラー（`app/main.ui:3:40`）、未定義ハンドラ（`app/main.ui:3:17`）、実行時エラー（`app/main.wren:5` + 要素 + 原因 + スタック）、manifest 欠落
-  - スクリーンショット: `docs/screenshots/`（`counter.png`, `showcase.png`, `showcase-dialog.png`, `showcase-settings.png`, `components.png`, `components-controls.png`, `dialog.png`, `navigation.png`, `navigation-details.png`, `http-time-local.png`, `http-time.png`, `error-parse.png`, `error-handler.png`, `error-runtime.png`）
+  - Expressive: ブランドカラー `#449966`・補助グレー `#5F5F5F` の適用、新コンポーネント 16 種の描画、写真付きカード（画像幅＝カード幅・`object-fit: cover`・角丸 28px）、タブ（インジケータ移動・`aria-selected`・`panel` 自動開閉）、リスト（0px ギャップ・角丸 24px・行クリック）、アコーディオン（高さの途中値 < 開き切り）、コンテナ拡大遷移（ボタン起点 / リスト項目起点 / ヘッダー戻る逆再生を WAAPI キーフレームの始点・終点と途中のバウンディングで検証）、`<window primary>` の `#3A6DF0` 適用と戻り後の `#449966` 復帰、サイドバー（スライド・スクリム・Escape・`inert`/`aria-hidden`・状態ログ）、拡張 FAB（3 アクション・ステガー・実行後クローズ）、独自プルダウン（4 項目・アニメーション・キーボード/マウス/Escape）、独自チェックボックス（`mb-checkbox-on`・パス描画中の中間値・リップル）、ラジオ、スイッチ、show/hide の高さアニメーション
+  - Brand theme: `theme.primary`（`#B24A00`）がボタン背景 `rgb(178, 74, 0)`・タブ・チェック・FAB に反映され、トーンが既定と異なること
+  - スクリーンショット: `docs/screenshots/`（`expressive.png`, `expressive-motion.png`, `expressive-controls.png`, `expressive-details.png`, `expressive-accordion.png`, `expressive-sidebar.png`, `expressive-fab.png`, `expressive-select.png`, `brand-theme.png`, `counter.png`, `showcase.png`, `showcase-dialog.png`, `showcase-settings.png`, `components.png`, `components-controls.png`, `dialog.png`, `navigation.png`, `navigation-details.png`, `http-time-local.png`, `http-time.png`, `error-parse.png`, `error-handler.png`, `error-runtime.png`）
 - スクリーンショット取得環境: Chromium headless はシステムライブラリ不足のため、Debian trixie の必要ライブラリをワークスペース側に展開して `LD_LIBRARY_PATH` で読み込ませた。リポジトリ本体の動作には関係しない。
 - 公開時間 API の検証メモ: `timeapi.io` は断続的に 502（CORS ヘッダー無し）を返してブラウザで失敗することを確認、`worldtimeapi.org` / `worldclockapi.com` はこの環境から到達不可。`clockoftheworld.com` は Chromium から繰り返し取得成功できたため採用した。
+
+## 12. Material 3 Expressive デザインシステム
+
+### ブランドカラーからのトーン導出（`renderer/web/theme.js`）
+
+- 入力は 1 色（既定 `#449966`）。`deriveTheme()` が Material 3 の考え方でトーンを作る:
+  - `primaryContainer = mix(primary, white, 0.8)`（非常に薄い同色の面）、`onPrimaryContainer = mix(primary, black, 0.62)`
+  - `background = mix(neutral #F6F6F6, primary, 0.05)` → 既定で `#EDF1EF`（指定の `#EEF2F0` 相当）、`surfaceDim = mix(white, primary, 0.045)` → `#F7FAF8`
+  - 補助テキスト・アウトラインは無彩色（`#5F5F5F` / `#6E6E6E`）に固定し、ブランド色を文字に使わない
+- すべて純粋関数（DOM 非依存）なので `tests/theme.test.mjs` で数値として検証できる。CSS 変数名への変換も同じモジュールが持つ。
+- 適用範囲: `manifest.theme.primary` は `documentElement` / `.app-root` / `body`（＝ポータルのメニュー・ダイアログも含む）、`<window primary>` はそのウィンドウ要素だけに `style.setProperty` する。画面を戻れば app テーマに戻る（E2E で `#3A6DF0` → `#449966` の復帰を確認）。
+- Primary の使い方: 塗りボタン・選択タブ・チェック済みコントロール・FAB・フォーカスリングだけ。補助操作は `variant="tonal|outlined|text"` と `chip` に逃がす。これは「気安く Primary を使わない」という要件を、コンポーネント側の既定値で守るための設計。
+
+### 形・余白
+
+- 角丸: カード / ダイアログ 28px、リスト・アコーディオン 24px、入力・プルダウン 16px、ボタン・チップ・バッジ・FAB アクションはピル、FAB 本体 20px。
+- 影は 4 段階（1〜4）だけ。カードは 1px の `outline-variant` ボーダー＋最小の影で、グラデーションやガラス表現は使わない。
+- コンテンツは `max-width: 880px` で読みやすい行長にし、アプリバーも同じ幅に揃える（中央寄せの乱用ではなく、エディトリアルな 1 カラム）。
+- テキスト階層は `size` 属性（30/22/18/15px を例で使用）＋補助グレーで作る。
+
+## 13. モーション設計
+
+すべて `renderer/web/motion.js` に集約。`prefers-reduced-motion: reduce` の判定は `animate()` の中で行い、呼び出し側は「アニメーションが返るか」だけを見る。
+
+### コンテナ拡大遷移（container transform）
+
+- **起点の捕捉**: Renderer はクリックされた要素の `getBoundingClientRect()` と `border-radius` を `captureOrigin(node)` で記録する。Runtime は `dispatch()` で Wren ハンドラを呼ぶ直前に、`to="..."` 遷移では遷移直前にこれを呼ぶ。遷移しなかった場合は `clearOrigin()` で捨てる。
+- **開く**: `mount(..., { direction: 'forward' })` で、`position: fixed` のウィンドウを起点矩形（left/top/width/height）から画面全体へ補間する。**スケールではなくレイアウトの補間**なので、中の文字は潰れず、はみ出しは `overflow: hidden` で切られる。内容は 120ms 遅れてフェードイン、背後にはスクリム。
+- **戻る**: Runtime は画面を破棄する**前**に `renderer.leaveScreen('back')` を await する。Renderer は自身の起点スタックから 1 つ pop し、現在のウィンドウをその矩形へ縮めてから破棄させる。`UI.back()` でもヘッダー戻るボタンでも同じ経路。
+- 起点スタックは `destroy()` では消さない（画面入れ替えのたびに破棄されるため）。初期マウント（`direction: 'initial'`）でリセットする。
+- 制約: 戻り先の画面は再マウントされるため、スクロール位置は復元しない（記録した矩形へ縮む）。
+
+### そのほか
+
+- **ヘッダー戻るボタン**: `window` の `back="auto"`（既定）は `history.length > 0` のときだけ描画、`true` は常時、`false` は非表示。押下は `callbacks.onBack()` → `runtime.back()`。
+- **テキストフェード**: `.mb-label` / `.mb-text` の `textContent` 差し替えと同時に `opacity: 0.15 → 1` ＋ `translateY(3px) → 0`（140ms）。ゴースト要素を重ねないので `textContent` は常に新値だけ（テストが安定する）。
+- **show / hide**: 高さを実測して `height` を補間し、内容はフェード。アニメーション中に逆方向の指示が来たら進行中のアニメーションを `cancel()` し、完了コールバック（`hidden` を立てる処理）はキャンセル時には走らせない（`onFinish` で `finished` の reject を無視）。タブ切替のように「隠す→すぐ表示」が連続するケースで状態が壊れないための措置。
+- **アコーディオン / サイドバー**: 開閉状態は要素の `data-open` が唯一の真実。`visible` パッチとヘッダー操作の二重発火を `data-open` の比較で防ぐ。サイドバーのスライドとスクリムは CSS transition（Renderer はクラスを付けるだけ）。
+- **コントロール**: チェックは SVG パスの `stroke-dashoffset`（WAAPI は最終値を保持しないため、完了時にインライン CSS へ 0 を書き戻す）、ラジオは内ドットのスプリング、スイッチは CSS transition、押下はリップル（`element.appendChild` した円を 460ms で拡大・消失）。
+- **タブ / プルダウン / FAB**: タブはインジケータの `width` と `translateX` を補間、プルダウンは `scale(0.92)` から開き、FAB アクションは 40ms ずつのステガー。
+
+## 14. 追加コンポーネントの設計判断
+
+- **`list` / `list-item`**: M3 の「connected list」を 1 コンポーネントで表現する。行間 0・行間罫線・グループ角丸 24px はコンポーネント側が持ち、`on-click` / `to` / `toggle` を書くだけで行全体が操作対象（`role=button`・Enter/Space）。子要素は右端の trailing に寄せるので、`badge` や `text` を並べるだけで副次情報を出せる。`list-item` 単体を遷移起点にするため、コンテナ拡大遷移は「リスト全体ではなく押された行の矩形」を使う。
+- **`accordion` / `accordion-item`**: 見出しは `title` 属性（本文は子要素）。開閉状態を真偽値の値として持つので、`bind` で状態と同期でき、`UI.show`/`UI.hide` でも操作できる。`toggle="id"` の対象にもなる。
+- **`select`**: ネイティブ `<select>` は見た目を M3 にできず、`option` のスタイルも効かないため、`role=combobox` + `role=listbox` の独自メニューに置き換えた。メニューは `body` へポータルし `position: fixed` で配置するので、スクロールコンテナ内でも切れない。キーボードは ↑↓ / Home / End / Enter / Space / Escape / Tab、`aria-activedescendant` を更新する。値のバインディングと `on-change` は従来どおり。
+- **`sidebar`**: `window` 直下に置くと `window` 全体に重なるオーバーレイとして描画される（コンテンツの flow を崩さない）。開閉は `UI.show`/`UI.hide`、`bind`（真偽値）、`toggle="id"` のどれでも同じ状態に収束する。閉じている間は `inert` でフォーカス不能。
+- **`fab`**: `<window>` 直下に置くと右下固定のレイヤーに入る。`fab-action` を持つと拡張 FAB。アクションは通常のボタンと同じイベント・遷移処理を通るため、`to="details"` もコンテナ拡大遷移の起点になる。
+- **`tabs`**: インジケータはタブ要素の `offsetLeft` / `offsetWidth` から計算するので、ラベルの長さが変わっても追従する。`panel="id"` を書くと選択タブのパネルだけを開き、他を折りたたむ（マウント時は無アニメーションで即時、切替時は高さアニメーション）。パネルの開閉を Renderer が所有することで、画面を再マウントしても「選択タブ以外は閉じている」状態が保たれる。
+- **写真付きカード**: `card` の直下に `image` があれば、画像を端まで広げ（`width: 100%`, `height: 220px`, `object-fit: cover`）、残りを `.mb-card-body` にまとめる。専用コンポーネントを増やさず、既存 `card` の構成で M3 の「media card」を表現する。
+- **`button variant`**: Primary の乱用を避けるため、filled / tonal / outlined / text の 4 種を追加した。既定は filled（主役）。補助操作は tonal / outlined を使う。
+- **真偽値を持つウィジェット**: `accordion-item` / `sidebar` を `COLLAPSIBLE` として扱い、Runtime 側で `value`（真偽値）と `visible` を同期させる。`UI.set`/`UI.get`/`UI.show`/`UI.hide`/`bind` のすべてが同じ状態を見る。

@@ -1,0 +1,40 @@
+<window title="Brand theme">
+  <scroll padding="20" spacing="20">
+    <column spacing="6">
+      <text size="30">One colour, every tone</text>
+      <text size="15">This app sets theme.primary to #B24A00 in manifest.json. Buttons, tabs, checks, menus and FABs all derive from that one value.</text>
+    </column>
+
+    <card>
+      <text size="20">Primary action</text>
+      <text size="15">The brand colour is used for the hero action and for active states only. Supporting text stays achromatic.</text>
+      <row spacing="10">
+        <button id="brandAction" on-click="brandAction">Primary</button>
+        <chip id="brandChip" on-click="brandChip">Secondary</chip>
+      </row>
+    </card>
+
+    <tabs id="brandTabs" bind="brandTab" on-change="brandTabChanged">
+      <tab value="one">First</tab>
+      <tab value="two">Second</tab>
+    </tabs>
+
+    <list>
+      <list-item id="brandItem" on-click="brandItem">A list row in the brand tint</list-item>
+      <list-item id="brandItemTwo" on-click="brandItem">Another row</list-item>
+    </list>
+
+    <checkbox id="brandCheck" bind="brandCheck" on-change="brandCheckChanged">Checked controls use the brand colour</checkbox>
+    <switch id="brandSwitch" bind="brandSwitch" on-change="brandSwitchChanged">Switches too</switch>
+
+    <select id="brandSelect" bind="brandSelect" on-change="brandSelectChanged">
+      <option value="a" selected="true">Option A</option>
+      <option value="b">Option B</option>
+    </select>
+
+    <text id="brandStatus" bind="brandStatus">Ready</text>
+  </scroll>
+
+  <fab id="brandFab" on-click="brandFab">
+  </fab>
+</window>

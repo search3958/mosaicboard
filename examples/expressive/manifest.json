@@ -1,0 +1,15 @@
+{
+  "name": "Expressive",
+  "version": "1.0.0",
+  "description": "Material 3 Expressive components, container transform and motion",
+  "entry": {
+    "ui": "app/main.ui",
+    "wren": "app/main.wren"
+  },
+  "screens": {
+    "details": "app/details.ui"
+  },
+  "runtime": {
+    "logLevel": "info"
+  }
+}

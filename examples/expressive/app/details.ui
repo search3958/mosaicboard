@@ -1,0 +1,27 @@
+<window title="Details" primary="#3A6DF0" back="auto">
+  <scroll padding="20" spacing="20">
+    <card padding="0">
+      <image src="assets/photo.jpg"/>
+      <text size="22">Details screen</text>
+      <text size="15">This window declares its own primary colour, so every tonal surface here is derived from it while the rest of the app keeps the brand colour.</text>
+    </card>
+
+    <column spacing="10">
+      <text size="18">Arrived from a container transform</text>
+      <text size="15">The header back button appears because this screen can go back. It replays the transform in reverse, shrinking into the button or list item that opened this screen.</text>
+    </column>
+
+    <row spacing="10">
+      <button id="goBack" variant="tonal" on-click="goBack">Back from handler</button>
+      <chip id="detailChip" on-click="detailTapped">Tap me</chip>
+    </row>
+
+    <list>
+      <list-item id="detailItem" on-click="detailTapped">A list item on the details screen</list-item>
+      <list-item id="detailBackItem" on-click="goBack">Back from a list item</list-item>
+    </list>
+
+    <checkbox id="detailCheck" bind="detailCheck" on-change="detailCheckChanged">A control on the details screen</checkbox>
+    <text id="detailStatus" bind="detailStatus">Opened</text>
+  </scroll>
+</window>

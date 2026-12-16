@@ -1,0 +1,15 @@
+{
+  "name": "Brand theme",
+  "version": "1.0.0",
+  "description": "Sets the brand primary colour in manifest.json and derives every tone from it",
+  "entry": {
+    "ui": "app/main.ui",
+    "wren": "app/main.wren"
+  },
+  "theme": {
+    "primary": "#B24A00"
+  },
+  "runtime": {
+    "logLevel": "info"
+  }
+}

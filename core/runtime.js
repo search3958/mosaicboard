@@ -13,14 +13,16 @@ import {
   elementLabel,
   BIND_TYPES,
   VALUE_BEARING,
+  COLLAPSIBLE,
 } from './validator.js';
 import { StateStore } from './state.js';
 import { EventManager } from './events.js';
 import { UI_PRELUDE } from './wren-engine.js';
 import { createFetchHttpClient } from './http.js';
 
-const MANIFEST_FIELDS = new Set(['name', 'version', 'description', 'entry', 'runtime', 'screens']);
+const MANIFEST_FIELDS = new Set(['name', 'version', 'description', 'entry', 'runtime', 'screens', 'theme']);
 const MAX_EMBED_DEPTH = 5;
+const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
 /**
  * Validates manifest.json. It only carries app metadata, entry points and
@@ -77,6 +79,17 @@ export function validateManifest(manifest, { file = 'manifest.json' } = {}) {
     }
     if (manifest.runtime.appClass !== undefined && (typeof manifest.runtime.appClass !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(manifest.runtime.appClass))) {
       fail(`Manifest field 'runtime.appClass' must be a valid Wren class name`);
+    }
+  }
+  if (manifest.theme !== undefined) {
+    if (!manifest.theme || typeof manifest.theme !== 'object' || Array.isArray(manifest.theme)) {
+      fail(`Manifest field 'theme' must be an object`);
+    }
+    for (const key of Object.keys(manifest.theme)) {
+      if (key !== 'primary') fail(`Unknown field 'theme.${key}' in manifest.json`);
+    }
+    if (manifest.theme.primary !== undefined && (typeof manifest.theme.primary !== 'string' || !HEX_COLOR.test(manifest.theme.primary))) {
+      fail(`Manifest field 'theme.primary' must be a hex colour (#RGB or #RRGGBB)`);
     }
   }
   return manifest;
@@ -255,12 +268,20 @@ export class MosaicRuntime {
       case 'badge':
       case 'chip':
       case 'textarea':
+      case 'list-item':
         return textContent(node);
       case 'input':
         return '';
       case 'checkbox':
       case 'switch':
         return node.attrs.checked === 'true';
+      case 'accordion-item':
+      case 'sidebar':
+        return node.attrs.open === 'true';
+      case 'tabs': {
+        const tabs = (node.children ?? []).filter((c) => c.type === 'element' && c.tag === 'tab');
+        return tabs[0]?.attrs.value ?? '';
+      }
       case 'radio-group': {
         const radios = (node.children ?? []).filter((c) => c.type === 'element' && c.tag === 'radio');
         const checked = radios.find((r) => r.attrs.checked === 'true');
@@ -336,6 +357,7 @@ export class MosaicRuntime {
     walkElements(root, (node) => {
       if (node.id !== null) this.idIndex.set(node.id, node);
       node.value = this._initialValue(node);
+      if (COLLAPSIBLE.has(node.tag)) node.visible = Boolean(node.value);
 
       if (node.bind === null) return;
 
@@ -357,6 +379,7 @@ export class MosaicRuntime {
         );
       }
       node.value = this.state.get(node.bind);
+      if (COLLAPSIBLE.has(node.tag)) node.visible = Boolean(node.value);
       const unsubscribe = this.state.subscribe(node.bind, (value) => this._onStateChange(node, value));
       this._unsubscribers.push(unsubscribe);
       if (!this.bindings.has(node.bind)) this.bindings.set(node.bind, []);
@@ -418,16 +441,26 @@ export class MosaicRuntime {
     });
   }
 
-  _mountRenderer() {
+  _mountRenderer(transition = {}) {
     if (!this.renderer) return;
     try {
       this.renderer.mount(this.tree, {
         onEvent: (node, type) => { void this.dispatch(node, type); },
         onInput: (node, value) => this.handleInput(node, value),
         onChange: (node, value) => { void this.handleChange(node, value); },
+        onBack: () => {
+          void this.back().catch((err) => {
+            this._report(asMosaicError(err, ErrorCodes.UI_NAVIGATE_FAILED, 'Back navigation failed', {
+              file: this.uiFile,
+            }));
+          });
+        },
         resolveAsset: (src) => this.loader.resolve(this.uiUrl, src),
         appName: this.manifest?.name ?? '',
         appVersion: this.manifest?.version ?? null,
+        direction: transition.direction ?? 'initial',
+        canBack: this.history.length > 0,
+        themePrimary: this.manifest?.theme?.primary ?? null,
       });
       this._mounted = true;
     } catch (err) {
@@ -445,6 +478,11 @@ export class MosaicRuntime {
   _onStateChange(node, value) {
     if (Object.is(node.value, value)) return;
     node.value = value;
+    if (COLLAPSIBLE.has(node.tag)) {
+      node.visible = Boolean(value);
+      this._renderUpdate(node, { value, visible: node.visible });
+      return;
+    }
     this._renderUpdate(node, { value });
   }
 
@@ -471,6 +509,8 @@ export class MosaicRuntime {
     switch (node.tag) {
       case 'checkbox':
       case 'switch':
+      case 'accordion-item':
+      case 'sidebar':
         if (typeof rawValue === 'boolean') return rawValue;
         return rawValue === 'true' || rawValue === 1 || rawValue === '1';
       case 'slider':
@@ -485,6 +525,7 @@ export class MosaicRuntime {
 
   _syncInput(node, rawValue) {
     const value = this._coerceControlValue(node, rawValue);
+    if (COLLAPSIBLE.has(node.tag)) node.visible = Boolean(value);
     if (node.bind !== null) {
       try {
         this.state.set(node.bind, value);
@@ -539,6 +580,7 @@ export class MosaicRuntime {
   /**
    * Invokes the Wren handler bound to (node, type). Runtime errors are reported
    * (logged and shown by the renderer) and never silently swallowed.
+   * Elements carrying `to="screen"` or `toggle="id"` act without a handler.
    */
   async dispatch(node, type = 'click') {
     if (!this._started) {
@@ -549,6 +591,8 @@ export class MosaicRuntime {
     }
     const binding = this.events.get(node, type);
     if (!binding) {
+      if (type === 'click' && node.to !== null && node.to !== undefined) return this._activateNavigation(node);
+      if (type === 'click' && node.toggle !== null && node.toggle !== undefined) return this._activateToggle(node);
       const loc = node.location ?? {};
       this._report(new MosaicError(ErrorCodes.UI_EVENT_HANDLER_NOT_FOUND, `No '${type}' event is registered on ${elementLabel(node)}`, {
         file: loc.file ?? this.uiFile,
@@ -558,6 +602,9 @@ export class MosaicRuntime {
       }));
       return false;
     }
+    // Capture the pressed element's geometry before Wren can navigate away:
+    // the container transform starts from that rectangle.
+    this._captureOrigin(node, type);
     try {
       this.engine.callApp(binding.handler, this.wrenFile);
     } catch (err) {
@@ -575,6 +622,7 @@ export class MosaicRuntime {
         uiError: base.uiError,
         details: base.details,
       }));
+      this._clearOrigin();
       return false;
     }
     if (this._pendingAction) {
@@ -587,7 +635,77 @@ export class MosaicRuntime {
         this._reportActionFailure(err, action, node);
         return false;
       }
+    } else {
+      this._clearOrigin();
     }
+    return true;
+  }
+
+  _captureOrigin(node, type = 'click') {
+    if (type !== 'click' || !node) return;
+    if (this.renderer && typeof this.renderer.captureOrigin === 'function') {
+      try {
+        this.renderer.captureOrigin(node);
+      } catch { /* geometry capture is best effort */ }
+    }
+  }
+
+  _clearOrigin() {
+    if (this.renderer && typeof this.renderer.clearOrigin === 'function') {
+      try {
+        this.renderer.clearOrigin();
+      } catch { /* ignore */ }
+    }
+  }
+
+  async _activateNavigation(node) {
+    this._captureOrigin(node);
+    try {
+      await this.navigate(node.to);
+    } catch (err) {
+      this._reportActionFailure(err, { type: 'navigate', screen: node.to, fromEventType: 'click' }, node);
+      return false;
+    }
+    return true;
+  }
+
+  async _activateToggle(node) {
+    const target = this.idIndex.get(node.toggle);
+    if (!target) {
+      const loc = node.attrLocations?.toggle ?? node.location ?? {};
+      this._report(new MosaicError(
+        ErrorCodes.UI_ELEMENT_NOT_FOUND,
+        `toggle="${node.toggle}": no element with that id`,
+        {
+          file: loc.file ?? this.uiFile,
+          line: loc.line ?? null,
+          column: loc.column ?? null,
+          element: elementLabel(node),
+          attribute: 'toggle',
+        },
+      ));
+      return false;
+    }
+    if (!COLLAPSIBLE.has(target.tag)) {
+      this._report(new MosaicError(
+        ErrorCodes.UI_API_ERROR,
+        `toggle="${node.toggle}": <${target.tag}> cannot be toggled (expected <sidebar> or <accordion-item>)`,
+        { file: this.uiFile, element: elementLabel(node), attribute: 'toggle' },
+      ));
+      return false;
+    }
+    try {
+      this._uiSetVisible(node.toggle, !target.visible);
+    } catch (err) {
+      this._report(asMosaicError(err, ErrorCodes.UI_API_ERROR, `toggle="${node.toggle}" failed`, {
+        file: this.uiFile,
+        element: elementLabel(node),
+        attribute: 'toggle',
+      }));
+      return false;
+    }
+    // The widget reports its own state change, like a control the user touched.
+    if (target.changeHandler !== null) await this.dispatch(target, 'change');
     return true;
   }
 
@@ -694,7 +812,16 @@ export class MosaicRuntime {
     return { rel, url, root };
   }
 
-  _swapScreen(screen, { rel, url, root }) {
+  async _swapScreen(screen, { rel, url, root }, direction = 'forward') {
+    // Let the renderer play the closing half of the container transform while
+    // the outgoing screen is still in the DOM.
+    if (direction === 'back' && this._mounted && this.renderer && typeof this.renderer.leaveScreen === 'function') {
+      try {
+        await this.renderer.leaveScreen('back');
+      } catch (err) {
+        this.logger.error(`Renderer transition failed: ${err?.message ?? err}`);
+      }
+    }
     // Tear down the whole screen: DOM, DOM listeners, event bindings and state
     // subscriptions. Navigation is a screen swap, not an incremental update.
     if (this._mounted && this.renderer && typeof this.renderer.destroy === 'function') {
@@ -715,14 +842,14 @@ export class MosaicRuntime {
     this.currentScreen = screen;
     this._installTree(root);
     this._bindEvents(root);
-    this._mountRenderer();
+    this._mountRenderer({ direction });
     this.logger.info(`Navigated to screen '${screen}' (${rel}): ${this.events.size} event handlers`);
   }
 
   async navigate(screen) {
     const loaded = await this._loadScreen(screen);
     if (screen !== this.currentScreen) this.history.push(this.currentScreen);
-    this._swapScreen(screen, loaded);
+    await this._swapScreen(screen, loaded, 'forward');
   }
 
   async back() {
@@ -734,12 +861,15 @@ export class MosaicRuntime {
     const target = this.history[this.history.length - 1];
     const loaded = await this._loadScreen(target);
     this.history.pop();
-    this._swapScreen(target, loaded);
+    await this._swapScreen(target, loaded, 'back');
   }
 
   async _runAction(action) {
     if (action.type === 'navigate') await this.navigate(action.screen);
-    else if (action.type === 'back') await this.back();
+    else if (action.type === 'back') {
+      this._clearOrigin();
+      await this.back();
+    }
   }
 
   // --- UI API host implementation (called from Wren through wasm) -------------------
@@ -790,6 +920,11 @@ export class MosaicRuntime {
       }
       if (!Object.is(node.value, value)) {
         node.value = value;
+        if (COLLAPSIBLE.has(node.tag)) {
+          node.visible = Boolean(value);
+          this._renderUpdate(node, { value, visible: node.visible });
+          return;
+        }
         this._renderUpdate(node, { value });
       }
       return;
@@ -838,8 +973,19 @@ export class MosaicRuntime {
         { file: this.uiFile },
       );
     }
+    if (COLLAPSIBLE.has(node.tag) && node.bind !== null) {
+      // Bound widgets keep their open state in the state store so every bound
+      // element (a toggle switch, the sidebar itself) stays in sync.
+      this.state.set(node.bind, visible);
+      return;
+    }
     if (node.visible === visible) return;
     node.visible = visible;
+    if (COLLAPSIBLE.has(node.tag)) {
+      node.value = visible;
+      this._renderUpdate(node, { visible, value: visible });
+      return;
+    }
     this._renderUpdate(node, { visible });
   }
 

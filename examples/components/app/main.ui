@@ -73,8 +73,9 @@
 
     <card padding="16" spacing="8">
       <text size="16">Frame layout (overlapping children)</text>
-      <frame id="frameDemo" width="240" height="56">
+      <frame id="frameDemo" width="240" height="76">
         <card padding="12">
+          <space width="8" height="12"/>
           <text>Base layer (card)</text>
         </card>
         <badge>overlay</badge>

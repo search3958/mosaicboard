@@ -4,7 +4,7 @@
 
         <row>
             <button id="plus" on-click="increment">+</button>
-            <button id="minus" on-click="decrement">-</button>
+            <button id="minus" variant="tonal" on-click="decrement">-</button>
         </row>
 
         <input id="username" bind="username" placeholder="Name"/>

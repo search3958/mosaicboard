@@ -6,7 +6,7 @@ import { MosaicError, ErrorCodes } from './errors.js';
 
 export const COMPONENTS = Object.freeze({
   // Layout -------------------------------------------------------------------
-  window: { kind: 'container', rootOnly: true, allowsText: false, attrs: ['title'] },
+  window: { kind: 'container', rootOnly: true, allowsText: false, attrs: ['title', 'primary', 'back'] },
   column: { kind: 'container', allowsText: false, attrs: ['id', 'width', 'height', 'padding', 'spacing'] },
   row: { kind: 'container', allowsText: false, attrs: ['id', 'width', 'height', 'padding', 'spacing'] },
   scroll: { kind: 'container', allowsText: false, attrs: ['id', 'width', 'height', 'padding', 'spacing'] },
@@ -23,7 +23,7 @@ export const COMPONENTS = Object.freeze({
   image: { kind: 'leaf', allowsText: false, required: ['src'], attrs: ['id', 'src', 'width', 'height'] },
 
   // Actions / inputs ---------------------------------------------------------
-  button: { kind: 'leaf', allowsText: true, attrs: ['id', 'on-click', 'size', 'width', 'height'] },
+  button: { kind: 'leaf', allowsText: true, attrs: ['id', 'on-click', 'to', 'toggle', 'variant', 'size', 'width', 'height'] },
   chip: { kind: 'leaf', allowsText: true, attrs: ['id', 'on-click', 'size', 'width', 'height'] },
   input: { kind: 'leaf', allowsText: false, attrs: ['id', 'bind', 'placeholder', 'size', 'width', 'height', 'on-change'] },
   textarea: { kind: 'leaf', allowsText: true, attrs: ['id', 'bind', 'placeholder', 'rows', 'size', 'width', 'height', 'on-change'] },
@@ -37,6 +37,17 @@ export const COMPONENTS = Object.freeze({
 
   // Feedback -----------------------------------------------------------------
   progress: { kind: 'leaf', allowsText: false, attrs: ['id', 'bind', 'value', 'max', 'indeterminate', 'width', 'height'] },
+
+  // Material 3 Expressive widgets --------------------------------------------
+  list: { kind: 'container', allowsText: false, childrenOnly: ['list-item'], attrs: ['id', 'width', 'height', 'padding'] },
+  'list-item': { kind: 'container', allowsText: true, attrs: ['id', 'bind', 'on-click', 'to', 'toggle', 'size', 'width', 'height'] },
+  accordion: { kind: 'container', allowsText: false, childrenOnly: ['accordion-item'], attrs: ['id', 'width', 'height', 'padding'] },
+  'accordion-item': { kind: 'container', allowsText: false, required: ['title'], attrs: ['id', 'bind', 'title', 'open', 'on-change'] },
+  sidebar: { kind: 'container', allowsText: false, attrs: ['id', 'bind', 'open', 'width', 'padding', 'spacing', 'on-change'] },
+  fab: { kind: 'container', allowsText: true, attrs: ['id', 'on-click', 'to', 'size', 'width', 'height'] },
+  'fab-action': { kind: 'leaf', allowsText: false, required: ['label'], attrs: ['id', 'label', 'on-click', 'to'] },
+  tabs: { kind: 'container', allowsText: false, childrenOnly: ['tab'], attrs: ['id', 'bind', 'size', 'width', 'on-change'] },
+  tab: { kind: 'leaf', allowsText: true, required: ['value'], attrs: ['value', 'panel'] },
 });
 
 /** Expected state type for components that support `bind`. */
@@ -51,13 +62,21 @@ export const BIND_TYPES = Object.freeze({
   switch: 'boolean',
   slider: 'number',
   progress: 'number',
+  'list-item': 'string',
+  tabs: 'string',
+  'accordion-item': 'boolean',
+  sidebar: 'boolean',
 });
 
 /** Components whose value can be read/written via UI.get / UI.set. */
 export const VALUE_BEARING = new Set([
   'text', 'badge', 'button', 'chip', 'input', 'textarea', 'checkbox', 'switch',
-  'radio-group', 'select', 'slider', 'progress',
+  'radio-group', 'select', 'slider', 'progress', 'list-item', 'tabs',
+  'accordion-item', 'sidebar',
 ]);
+
+/** Components whose visibility is an expand/collapse state (UI.show / UI.hide). */
+export const COLLAPSIBLE = new Set(['accordion-item', 'sidebar']);
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 const HANDLER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -67,7 +86,12 @@ const POSITIVE_INTEGER = /^[1-9]\d*$/;
 const BOOLEAN = /^(true|false)$/;
 const DIMENSION_ATTRS = new Set(['width', 'height', 'padding', 'spacing', 'size']);
 const NUMERIC_ATTRS = new Set(['min', 'max', 'value', 'step']);
-const BOOLEAN_ATTRS = new Set(['checked', 'selected', 'indeterminate']);
+const BOOLEAN_ATTRS = new Set(['checked', 'selected', 'indeterminate', 'open']);
+const COLOR_ATTRS = new Set(['primary']);
+const BACK_MODES = new Set(['auto', 'true', 'false']);
+const BUTTON_VARIANTS = new Set(['filled', 'tonal', 'outlined', 'text']);
+const SCREEN_NAME = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
 export function elementLabel(node) {
   let label = `<${node.tag}`;
@@ -162,7 +186,55 @@ export function validateUiTree(root, { file = '<ui>' } = {}) {
       );
     }
 
-    // Parent rules for child-only components (radio / option).
+    // Parent rules for child-only components.
+    if (node.tag === 'list-item' && parentTag !== 'list') {
+      throw new MosaicError(
+        ErrorCodes.UI_INVALID_CHILD,
+        `Component <list-item> can only be used inside <list>`,
+        {
+          file: node.location.file,
+          line: node.location.line,
+          column: node.location.column,
+          element: elementLabel(node),
+        },
+      );
+    }
+    if (node.tag === 'accordion-item' && parentTag !== 'accordion') {
+      throw new MosaicError(
+        ErrorCodes.UI_INVALID_CHILD,
+        `Component <accordion-item> can only be used inside <accordion>`,
+        {
+          file: node.location.file,
+          line: node.location.line,
+          column: node.location.column,
+          element: elementLabel(node),
+        },
+      );
+    }
+    if (node.tag === 'tab' && parentTag !== 'tabs') {
+      throw new MosaicError(
+        ErrorCodes.UI_INVALID_CHILD,
+        `Component <tab> can only be used inside <tabs>`,
+        {
+          file: node.location.file,
+          line: node.location.line,
+          column: node.location.column,
+          element: elementLabel(node),
+        },
+      );
+    }
+    if (node.tag === 'fab-action' && parentTag !== 'fab') {
+      throw new MosaicError(
+        ErrorCodes.UI_INVALID_CHILD,
+        `Component <fab-action> can only be used inside <fab>`,
+        {
+          file: node.location.file,
+          line: node.location.line,
+          column: node.location.column,
+          element: elementLabel(node),
+        },
+      );
+    }
     if (node.tag === 'radio' && parentTag !== 'radio-group') {
       throw new MosaicError(
         ErrorCodes.UI_INVALID_CHILD,
@@ -244,6 +316,54 @@ export function validateUiTree(root, { file = '<ui>' } = {}) {
             node,
             name,
             `Attribute '${name}' on <${node.tag}> must be "true" or "false", got "${value}"`,
+          );
+        }
+      } else if (COLOR_ATTRS.has(name)) {
+        if (!HEX_COLOR.test(value)) {
+          throw invalidAttr(
+            node,
+            name,
+            `Attribute '${name}' on <${node.tag}> must be a hex colour (#RGB or #RRGGBB), got "${value}"`,
+          );
+        }
+      } else if (name === 'back') {
+        if (!BACK_MODES.has(value)) {
+          throw invalidAttr(
+            node,
+            name,
+            `Attribute 'back' on <${node.tag}> must be "auto", "true" or "false", got "${value}"`,
+          );
+        }
+      } else if (name === 'variant') {
+        if (!BUTTON_VARIANTS.has(value)) {
+          throw invalidAttr(
+            node,
+            name,
+            `Attribute 'variant' on <${node.tag}> must be "filled", "tonal", "outlined" or "text", got "${value}"`,
+          );
+        }
+      } else if (name === 'to') {
+        if (!SCREEN_NAME.test(value)) {
+          throw invalidAttr(
+            node,
+            name,
+            `Attribute 'to' on <${node.tag}> must be a screen name, got "${value}"`,
+          );
+        }
+      } else if (name === 'toggle' || name === 'panel') {
+        if (!IDENTIFIER.test(value)) {
+          throw invalidAttr(
+            node,
+            name,
+            `Attribute '${name}' on <${node.tag}> must be an element id, got "${value}"`,
+          );
+        }
+      } else if (name === 'title' || name === 'label') {
+        if (value.trim().length === 0) {
+          throw invalidAttr(
+            node,
+            name,
+            `Attribute '${name}' on <${node.tag}> must not be empty`,
           );
         }
       } else if (name === 'src' || name === 'screen') {
@@ -353,7 +473,9 @@ export function validateUiTree(root, { file = '<ui>' } = {}) {
     node.bind = node.attrs.bind ?? null;
     node.handler = node.attrs['on-click'] ?? null;
     node.changeHandler = node.attrs['on-change'] ?? null;
-    node.visible = true;
+    node.to = node.attrs.to ?? null;
+    node.toggle = node.attrs.toggle ?? null;
+    node.visible = !COLLAPSIBLE.has(node.tag) || node.attrs.open === 'true';
     node.value = '';
     node.kind = schema.kind;
 
