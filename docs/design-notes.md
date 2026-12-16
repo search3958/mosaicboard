@@ -66,6 +66,8 @@ Renderer インターフェース ──▶ renderer/web/web-renderer.js（DOM �
 
 Renderer は UI ファイルも Wren も解析しない。Runtime は DOM に触れない。他プラットフォーム向け Renderer は
 `mount(tree, callbacks)` / `updateElement(node, patch)` / `showAlert(message)` / `showError(error)` / `destroy()` を実装すれば差し替えられる。
+遷移アニメーション用の `captureOrigin(node)` / `clearOrigin()` / `leaveScreen(direction)` は任意実装で、無い場合は
+Runtime がアニメーションなしで画面を差し替える（`direction` / `canBack` / `themePrimary` は `mount` の callbacks で渡る）。
 
 ## 3. UI 記述言語
 
