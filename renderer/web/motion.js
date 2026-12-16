@@ -22,8 +22,13 @@ export const EASING = Object.freeze({
   emphasizedIn: 'cubic-bezier(0.05, 0.7, 0.1, 1)',
   emphasizedOut: 'cubic-bezier(0.3, 0, 0.8, 0.15)',
   spring: 'cubic-bezier(0.34, 1.4, 0.64, 1)',
-  // Every closing animation uses a soft landing instead of a hard ease-in:
-  // the element decelerates into its resting place (the brief's
+  // Screen transitions (`smooth` / `fullscreen`) share one curve in both
+  // directions: quick departure, very long settle. Opening and closing are a
+  // mirror of each other, so going forward and back feel like one motion.
+  transition: 'cubic-bezier(0.65, 0.29, 0.01, 1)',
+  // Every closing animation of the inner widgets (sheets, menus, accordions,
+  // show/hide) uses a soft landing instead of a hard ease-in: the element
+  // decelerates into its resting place (the brief's
   // cubic-bezier(1, 0, .52, .94)).
   close: 'cubic-bezier(1, 0, 0.52, 0.94)',
 });
@@ -76,6 +81,27 @@ function viewport() {
 
 function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
+}
+
+/**
+ * Caps a corner radius at half of the rectangle's long side.
+ *
+ * A pill radius such as 999px is rendering-correct (the browser clamps each
+ * corner per axis) but its *computed* value is not what the eye sees, and a
+ * container transform interpolates the computed value: a 52px-tall button with
+ * 999px would start the morph at a wildly over-rounded corner and the radius
+ * visibly "unrounds" during the expansion. Capping at `longSide / 2` keeps the
+ * exact same pill shape while giving the animation the radius the eye sees.
+ *
+ * @param {number} radius computed corner radius in px
+ * @param {{width: number, height: number}} rect element size in px
+ * @returns {number} the radius to use, never above longSide / 2
+ */
+export function radiusCap(radius, rect) {
+  const longSide = Math.max(Math.abs(rect?.width ?? 0), Math.abs(rect?.height ?? 0));
+  const cap = longSide / 2;
+  const value = Number.isFinite(radius) ? radius : cap;
+  return Math.max(0, Math.min(value, cap));
 }
 
 /**
@@ -190,11 +216,13 @@ export function enterScreen(windowEl, { mode = 'smooth', origin = null, scrim = 
 
   const view = viewport();
   const rect = origin.rect ?? origin;
-  const radius = Math.min(origin.radius ?? 20, 28);
+  // The pressed element's radius is capped at half of its long side, so the
+  // corner never starts from an over-rounded pill value (999px / 99px).
+  const radius = Math.min(radiusCap(origin.radius ?? 20, rect), 28);
   let animation;
 
   if (mode === 'fullscreen') {
-    const options = { duration: DURATION.transform, easing: EASING.emphasizedIn, fill: 'both' };
+    const options = { duration: DURATION.transform, easing: EASING.transition, fill: 'both' };
     animation = animate(windowEl, [
       { transform: 'translateX(50%)', clipPath: 'inset(0px 0px 0px 50%)' },
       { transform: 'translateX(0%)', clipPath: 'inset(0px 0px 0px 0%)' },
@@ -207,7 +235,7 @@ export function enterScreen(windowEl, { mode = 'smooth', origin = null, scrim = 
     }
   } else {
     const geo = smoothGeometry(rect, view, radius);
-    const options = { duration: SMOOTH_DURATION, easing: EASING.emphasizedIn, fill: 'both' };
+    const options = { duration: SMOOTH_DURATION, easing: EASING.transition, fill: 'both' };
     animation = animate(windowEl, [
       { transform: geo.transform, clipPath: geo.clipPath, opacity: 1 },
       { transform: geo.fullTransform, clipPath: geo.fullClipPath, opacity: 1 },
@@ -268,7 +296,7 @@ export async function leaveScreen(windowEl, { mode = 'smooth', origin = null, sc
   const view = viewport();
   let animation;
   if (mode === 'fullscreen') {
-    const options = { duration: DURATION.transform, easing: EASING.close, fill: 'both' };
+    const options = { duration: DURATION.transform, easing: EASING.transition, fill: 'both' };
     animation = animate(windowEl, [
       { transform: 'translateX(0%)', clipPath: 'inset(0px 0px 0px 0%)' },
       { transform: 'translateX(50%)', clipPath: 'inset(0px 0px 0px 50%)' },
@@ -283,10 +311,11 @@ export async function leaveScreen(windowEl, { mode = 'smooth', origin = null, sc
       });
     }
   } else if (origin) {
-    const geo = smoothGeometry(origin.rect ?? origin, view, Math.min(origin.radius ?? 20, 28));
+    const originRect = origin.rect ?? origin;
+    const geo = smoothGeometry(originRect, view, Math.min(radiusCap(origin.radius ?? 20, originRect), 28));
     // Reverse playback: every layer shares this one timing/easing object so the
     // background recovery is locked to the shrinking screen frame for frame.
-    const options = { duration: SMOOTH_DURATION, easing: EASING.close, fill: 'both' };
+    const options = { duration: SMOOTH_DURATION, easing: EASING.transition, fill: 'both' };
     animation = animate(windowEl, [
       { transform: geo.fullTransform, clipPath: geo.fullClipPath, opacity: 1 },
       { transform: geo.transform, clipPath: geo.clipPath, opacity: 1 },
@@ -327,7 +356,7 @@ export async function leaveScreen(windowEl, { mode = 'smooth', origin = null, sc
     animate(scrim, [
       { opacity: 1 },
       { opacity: 0 },
-    ], { duration: mode === 'fullscreen' ? DURATION.transform : SMOOTH_DURATION, easing: EASING.close, fill: 'both' });
+    ], { duration: mode === 'fullscreen' ? DURATION.transform : SMOOTH_DURATION, easing: EASING.transition, fill: 'both' });
   }
   await finished(animation);
   if (animation) {

@@ -25,6 +25,7 @@ import {
   leaveScreen as animateScreenOut,
   pop,
   prefersReducedMotion,
+  radiusCap,
   smoothGeometry,
   stagger,
 } from './motion.js';
@@ -39,6 +40,13 @@ const DIMENSION_STYLES = {
 };
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+
+// Controls whose CSS radius is a pill: their computed radius is capped at half
+// of the long side so container transforms start from the radius the eye sees.
+const PILL_RADIUS_SELECTOR = [
+  '.mb-button', '.mb-chip', '.mb-tab', '.mb-fab', '.mb-fab-action',
+  '.mb-window-back', '.mb-dialog-button', '.mb-toast',
+].join(', ');
 
 function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
@@ -228,6 +236,10 @@ export class WebRenderer {
       } else {
         this.container.appendChild(element);
       }
+
+      // Layout is available now: give every pill control its visual radius.
+      this._capPillRadii(element);
+      this._listen(globalThis, 'resize', () => this._capPillRadii(this.root));
 
       // Tab panels are declarative: the selected tab shows its panel, the rest
       // stay collapsed. Applied before paint so no panel flashes open.
@@ -1091,8 +1103,9 @@ export class WebRenderer {
       menu.appendChild(item);
     });
     const rect = el.getBoundingClientRect();
-    const itemHeight = 50;
-    const estimated = Math.min(items.length * itemHeight + 16, 360);
+    // The menu shell has no padding now: each row is the full menu width.
+    const itemHeight = 48;
+    const estimated = Math.min(items.length * itemHeight, 360);
     const below = rect.bottom + estimated + 12 <= (globalThis.innerHeight ?? 768);
     menu.style.minWidth = `${Math.max(rect.width, 200)}px`;
     if (below) menu.style.top = `${rect.bottom + 6}px`;
@@ -1112,7 +1125,9 @@ export class WebRenderer {
     el.classList.add('mb-select-open');
     this._highlightSelect(el);
     const selectedIndex = (el._mbOptions ?? []).findIndex((option) => String(option.value) === String(el._mbValue));
-    this._setSelectActive(el, selectedIndex >= 0 ? selectedIndex : 0, true);
+    // The selection is shown by the check mark only; no row is painted as
+    // "active" until the pointer moves or a key is pressed.
+    this._setSelectActive(el, selectedIndex >= 0 ? selectedIndex : 0, false, false);
 
     const onPointerDown = (event) => {
       if (menu.contains(event.target) || el.contains(event.target)) return;
@@ -1142,13 +1157,13 @@ export class WebRenderer {
     });
   }
 
-  _setSelectActive(trigger, index, scroll) {
+  _setSelectActive(trigger, index, scroll, visual = true) {
     const open = this._openSelect;
     if (!open || open.trigger !== trigger) return;
     const clamped = Math.max(0, Math.min(open.items.length - 1, index));
     open.active = clamped;
     open.items.forEach((item, i) => {
-      item.classList.toggle('mb-menu-item-active', i === clamped);
+      item.classList.toggle('mb-menu-item-active', visual && i === clamped);
     });
     trigger.setAttribute('aria-activedescendant', open.items[clamped]?.id ?? '');
     if (scroll) open.items[clamped]?.scrollIntoView({ block: 'nearest' });
@@ -1942,11 +1957,14 @@ export class WebRenderer {
     if (!el || typeof el.getBoundingClientRect !== 'function') return;
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return;
+    // Keep the morphing start radius at most half of the pressed long side: a
+    // pill button's 999px would otherwise interpolate as an absurd corner.
+    this._capPillRadius(el);
     let radius = 16;
     try {
       const computed = globalThis.getComputedStyle ? globalThis.getComputedStyle(el) : null;
       const parsed = computed ? Number.parseFloat(computed.borderTopLeftRadius) : Number.NaN;
-      if (Number.isFinite(parsed)) radius = parsed;
+      if (Number.isFinite(parsed)) radius = radiusCap(parsed, rect);
     } catch { /* keep default radius */ }
     this._pendingOrigin = {
       rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
@@ -1955,6 +1973,33 @@ export class WebRenderer {
       node,
       el,
     };
+  }
+
+  /**
+   * Rewrites a pill control's radius to its visual value: the inline value is
+   * the computed radius capped at `max(width, height) / 2`. Rendering is
+   * unchanged (the browser clamps the same way), but the computed value is now
+   * what the container transform should interpolate from.
+   */
+  _capPillRadius(el) {
+    if (!el || typeof el.getBoundingClientRect !== 'function') return;
+    if (typeof globalThis.getComputedStyle !== 'function') return;
+    const computed = globalThis.getComputedStyle(el).borderTopLeftRadius;
+    const parsed = Number.parseFloat(computed);
+    if (!Number.isFinite(parsed)) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const next = radiusCap(parsed, rect);
+    if (Math.abs(next - parsed) < 0.01) return;
+    el.style.borderRadius = `${Math.round(next * 100) / 100}px`;
+  }
+
+  /** Applies the radius cap to every pill control in a mounted subtree. */
+  _capPillRadii(root = this.root) {
+    if (!root) return;
+    if (typeof root.matches === 'function' && root.matches(PILL_RADIUS_SELECTOR)) this._capPillRadius(root);
+    const list = typeof root.querySelectorAll === 'function' ? root.querySelectorAll(PILL_RADIUS_SELECTOR) : [];
+    for (const el of list) this._capPillRadius(el);
   }
 
   clearOrigin() {
@@ -2290,7 +2335,7 @@ export class WebRenderer {
       dx,
       dy,
       transform: `translate(${Math.round(dx * 100) / 100}px, ${Math.round(dy * 100) / 100}px) scale(${Math.round(scale * 10000) / 10000})`,
-      clipPath: insetCss(insets, (origin.radius ?? 16) / scale),
+      clipPath: insetCss(insets, radiusCap(origin.radius ?? 16, { width: rw, height: rh }) / scale),
       fullTransform: 'translate(0px, 0px) scale(1)',
       fullClipPath: insetCss({ top: 0, right: 0, bottom: 0, left: 0 }, 0),
     };
@@ -2298,6 +2343,10 @@ export class WebRenderer {
 
   /** Per-mode alert entrance: card expansion with move+scale, small slide-in, or nothing. */
   _alertEnter(dialog, backdrop, origin, mode) {
+    // A previous label hand-back (if any) must not be captured as this alert's
+    // own entrance animation.
+    this._triggerLabelAnimation = null;
+    this._triggerLabel = null;
     if (mode === 'instant' || prefersReducedMotion()) return null;
     if (mode === 'smooth' && origin?.rect) {
       const geo = this._dialogGeometry(origin, dialog);
@@ -2317,11 +2366,14 @@ export class WebRenderer {
         if (partAnimation) partAnimation.finished.then(() => { try { partAnimation.cancel(); } catch { /* ignore */ } }).catch(() => {});
       }
       animate(backdrop, [{ opacity: 0 }, { opacity: 1 }], { ...options });
-      // The pressed control's own text blurs away as the alert takes over.
+      // The pressed control's own text blurs away as the alert takes over. The
+      // animation is kept so closing can cancel its forwards fill and restore
+      // the label (see _restoreTriggerLabel).
       const trigger = origin.el;
       const label = trigger?.querySelector?.('.mb-label') ?? trigger;
       if (label) {
-        animate(label, [
+        this._triggerLabel = label;
+        this._triggerLabelAnimation = animate(label, [
           { opacity: 1, filter: 'blur(0px)' },
           { opacity: 0.1, filter: 'blur(5px)' },
         ], { ...options });
@@ -2336,6 +2388,44 @@ export class WebRenderer {
       { opacity: 1, transform: 'none' },
     ], { duration: DURATION.control + 60, easing: EASING.emphasizedIn });
     return null;
+  }
+
+  /**
+   * Brings the pressed control's label back to full text after an alert.
+   *
+   * The entrance animation blurs the label to opacity .1 with `fill: 'both'`,
+   * so it keeps applying that value for as long as it exists. The old closing
+   * code ran a reverse fade with `fill: none`: once that finished, the still
+   * filling entrance animation took over again and the label stayed blurred
+   * and almost invisible. Cancel the entrance, hand the label back with a short
+   * fade from its current state, and drop any inline value afterwards, so the
+   * button reads exactly as authored (opacity 1, filter none) for every close
+   * path: OK, Enter, Escape, scrim tap, consecutive alerts and teardown.
+   */
+  _restoreTriggerLabel() {
+    const animation = this._triggerLabelAnimation;
+    const label = this._triggerLabel;
+    this._triggerLabelAnimation = null;
+    this._triggerLabel = null;
+    if (!label) return;
+    const computed = typeof globalThis.getComputedStyle === 'function' ? globalThis.getComputedStyle(label) : null;
+    const opacity = computed ? Number.parseFloat(computed.opacity) : Number.NaN;
+    const filter = computed ? computed.filter : 'none';
+    // Created before the entrance is cancelled so the later animation wins the
+    // composite and there is no frame where the label snaps to full opacity.
+    const restore = animate(label, [
+      { opacity: Number.isFinite(opacity) ? opacity : 0.1, filter: filter && filter !== 'none' ? filter : 'blur(5px)' },
+      { opacity: 1, filter: 'blur(0px)' },
+    ], { duration: DURATION.standard, easing: EASING.standard });
+    if (animation) {
+      try { animation.cancel(); } catch { /* ignore */ }
+    }
+    const clear = () => {
+      label.style.opacity = '';
+      label.style.filter = '';
+    };
+    if (restore) finished(restore).then(clear);
+    else clear();
   }
 
   _showNextDialog() {
@@ -2376,12 +2466,10 @@ export class WebRenderer {
     dialog.appendChild(actions);
     backdrop.appendChild(dialog);
     host.appendChild(backdrop);
+    this._capPillRadii(backdrop);
     const geo = this._alertEnter(dialog, backdrop, origin, mode);
 
     const previousFocus = doc.activeElement;
-    const triggerLabel = mode === 'smooth'
-      ? (origin?.el?.querySelector?.('.mb-label') ?? origin?.el ?? null)
-      : null;
     let closed = false;
     const onKey = (event) => {
       if (event.key === 'Escape' || event.key === 'Enter') {
@@ -2413,12 +2501,7 @@ export class WebRenderer {
       const remove = () => { if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop); };
       if (animation) finished(animation).then(remove);
       else remove();
-      if (triggerLabel) {
-        animate(triggerLabel, [
-          { opacity: 0.1, filter: 'blur(5px)' },
-          { opacity: 1, filter: 'blur(0px)' },
-        ], { duration: SMOOTH_DURATION, easing: EASING.standard });
-      }
+      this._restoreTriggerLabel();
       this.activeDialog = null;
       if (previousFocus && typeof previousFocus.focus === 'function') {
         try { previousFocus.focus(); } catch { /* ignore */ }
@@ -2437,6 +2520,7 @@ export class WebRenderer {
 
   _closeDialogs() {
     this._alertQueue.length = 0;
+    this._restoreTriggerLabel();
     if (this.activeDialog) {
       const dialog = this.activeDialog;
       this.activeDialog = null;

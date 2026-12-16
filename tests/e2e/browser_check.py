@@ -31,6 +31,9 @@ CHROME_EXECUTABLE = os.environ.get('CHROME_EXECUTABLE') or None
 SKIP_PUBLIC_HTTP = os.environ.get('SKIP_PUBLIC_HTTP') == '1'
 VIEWPORT = {'width': 960, 'height': 720}
 
+# Every `smooth` / `fullscreen` screen transition, opening and closing.
+TRANSITION_EASING = 'cubic-bezier(0.65, 0.29, 0.01, 1)'
+
 TIP_BOX = """
 (sel) => {
   const el = document.querySelector(sel);
@@ -68,6 +71,7 @@ SWAP_STATE = """
         startTime: a.startTime,
         delay: a.effect.getTiming().delay,
         fill: a.effect.getTiming().fill,
+        easing: a.effect.getTiming().easing,
         duration: a.effect.getTiming().duration,
       }));
     })(),
@@ -151,6 +155,28 @@ def assert_no_dialog(page):
 
 def rect_of(page, selector):
     return page.evaluate(TIP_BOX, selector)
+
+
+def assert_label_restored(page, selector):
+    """The trigger's label is fully visible again after its dialog closed."""
+    state = page.evaluate(
+        """(sel) => {
+            const trigger = document.querySelector(sel);
+            if (!trigger) return null;
+            const label = trigger.querySelector('.mb-label') || trigger;
+            const cs = getComputedStyle(label);
+            return { opacity: Number(cs.opacity), filter: cs.filter,
+                     inlineOpacity: label.style.opacity, inlineFilter: label.style.filter,
+                     text: label.textContent };
+        }""",
+        selector,
+    )
+    assert state is not None, f'{selector} disappeared'
+    assert abs(state['opacity'] - 1) <= 0.001, (selector, state)
+    assert state['filter'] in ('none', ''), (selector, state)
+    assert state['inlineOpacity'] in ('',), (selector, state)
+    assert state['inlineFilter'] in ('',), (selector, state)
+    return state
 
 
 def brand(page):
@@ -487,18 +513,24 @@ def main():
             page.keyboard.press('Enter')
             page.wait_for_selector('.mb-dialog', state='hidden')
             assert_no_dialog(page)
+            page.wait_for_timeout(380)
+            assert_label_restored(page, '[data-mb-id="notify"]')
 
             page.locator('[data-mb-id="notify"]').click()
             page.wait_for_selector('.mb-dialog')
             page.locator('[data-mb-dialog-ok]').click()
             page.wait_for_selector('.mb-dialog', state='hidden')
             assert_no_dialog(page)
+            page.wait_for_timeout(380)
+            assert_label_restored(page, '[data-mb-id="notify"]')
 
             page.locator('[data-mb-id="notify"]').click()
             page.wait_for_selector('.mb-dialog')
             page.keyboard.press('Escape')
             page.wait_for_selector('.mb-dialog', state='hidden')
             assert_no_dialog(page)
+            page.wait_for_timeout(380)
+            assert_label_restored(page, '[data-mb-id="notify"]')
 
             # Tapping the backdrop (scrim) dismisses the alert.
             page.locator('[data-mb-id="notify"]').click()
@@ -506,6 +538,8 @@ def main():
             page.mouse.click(12, 200)
             page.wait_for_selector('.mb-dialog', state='hidden')
             assert_no_dialog(page)
+            page.wait_for_timeout(380)
+            assert_label_restored(page, '[data-mb-id="notify"]')
             assert native_dialogs == []
             shoot(page, 'showcase.png')
 
@@ -573,6 +607,23 @@ def main():
             wait_text(page, '[data-mb-id="bioEcho"]', contains='line one')
             page.locator('[data-mb-id="sayHello"]').click()
             assert page.locator('[data-mb-id="greeting"]').inner_text() == 'Hello, Ada!'
+
+            # Pill buttons are capped at half of the long side instead of a raw
+            # 999px, so container transforms start from a natural corner radius.
+            pill_radii = page.evaluate(
+                """() => [...document.querySelectorAll('.mb-button, .mb-chip')].map((el) => {
+                    const r = el.getBoundingClientRect();
+                    return { id: el.getAttribute('data-mb-id'), w: Math.round(r.width), h: Math.round(r.height),
+                             radius: parseFloat(getComputedStyle(el).borderTopLeftRadius),
+                             css: getComputedStyle(el).borderTopLeftRadius };
+                })"""
+            )
+            assert len(pill_radii) >= 2, pill_radii
+            assert any(item['radius'] > 0 for item in pill_radii), pill_radii
+            for item in pill_radii:
+                assert item['radius'] <= max(item['w'], item['h']) / 2 + 0.5, item
+                assert item['radius'] < 999 and '999' not in item['css'], item
+            results['pill_radii'] = pill_radii
 
             page.locator('[data-mb-id="chip"]').click()
             page.locator('[data-mb-id="chip"]').click()
@@ -738,6 +789,8 @@ def main():
             shoot(page, 'dialog.png')
             page.locator('[data-mb-dialog-ok]').click()
             page.wait_for_selector('.mb-dialog', state='hidden')
+            page.wait_for_timeout(380)
+            dialog_ok_label = assert_label_restored(page, '[data-mb-id="showAlert"]')
 
             page.locator('[data-mb-id="showQueued"]').click()
             page.wait_for_selector('.mb-dialog')
@@ -746,8 +799,12 @@ def main():
             page.wait_for_function("document.querySelector('.mb-dialog-message')?.textContent === 'Second alert'")
             page.keyboard.press('Escape')
             page.wait_for_selector('.mb-dialog', state='hidden')
+            page.wait_for_timeout(380)
+            # Two alerts in a row must not leave the trigger's label blurred.
+            queued_label = assert_label_restored(page, '[data-mb-id="showQueued"]')
             assert page.locator('[data-mb-id="status"]').inner_text() == 'Two alerts queued'
-            results['dialog'] = {'native_dialogs': native_dialogs, 'queued': ['First alert', 'Second alert']}
+            results['dialog'] = {'native_dialogs': native_dialogs, 'queued': ['First alert', 'Second alert'],
+                                 'trigger_label': {'ok': dialog_ok_label, 'queued': queued_label}}
 
             # --- Navigation + embed --------------------------------------------------------
             page.goto(BASE + '/web/?app=../examples/navigation/manifest.json')
@@ -1068,18 +1125,23 @@ def main():
             # The outgoing screen shrinks to 0.94 behind the expanding screen.
             behind_scale = find_anim_containing(swap['windows'][0]['anims'], 'scale(0.94)')
             assert behind_scale is not None, swap['windows'][0]['anims']
+            assert behind_scale['easing'] == TRANSITION_EASING, behind_scale
             behind_transforms = [f['transform'] for f in behind_scale['frames'] if f['transform']]
             assert any('scale(1)' in v for v in behind_transforms) and any('scale(0.94)' in v for v in behind_transforms), behind_transforms
             # Scrim darkens only: never a backdrop blur.
             scrim_state = (mid_state or swap)['scrim']
             assert scrim_state is not None and scrim_state['backdrop'] == 'none', scrim_state
             assert scrim_state['opacity'] > 0, scrim_state
+            assert scrim_state['anims'] and scrim_state['anims'][0]['easing'] == TRANSITION_EASING, scrim_state
             assert all(not f['backdrop'] for anim in scrim_state['anims'] for f in anim['frames']), scrim_state
             # Content blur + fade start on the exact same frame as the transform.
             incoming = swap['windows'][-1]
             incoming_primary = next(a for a in incoming['anims'] if a['fill'] == 'both' and a['frames'] and a['frames'][0]['clipPath'])
+            # Both directions use cubic-bezier(0.65, 0.29, 0.01, 1).
+            assert incoming_primary['easing'] == TRANSITION_EASING, incoming_primary
             content_anim = find_anim_containing(incoming['contentAnims'], 'blur')
             assert content_anim is not None, incoming['contentAnims']
+            assert content_anim['easing'] == TRANSITION_EASING, content_anim
             assert content_anim['delay'] == 0 and content_anim['fill'] == 'both', content_anim
             assert float(content_anim['frames'][0]['opacity'] or 0) == 0, content_anim
             assert 'blur' in (content_anim['frames'][0]['filter'] or ''), content_anim
@@ -1118,6 +1180,7 @@ def main():
                 assert abs(value - want) <= 2, (back_inset, geo['insets'])
             child_window = back_swap['windows'][1]
             child_primary = next(a for a in child_window['anims'] if a['fill'] == 'both' and a['frames'] and a['frames'][0]['clipPath'])
+            assert child_primary['easing'] == TRANSITION_EASING, child_primary
             behind_restore = find_anim_containing(back_swap['windows'][0]['anims'], 'scale(0.94)')
             assert behind_restore is not None, back_swap['windows'][0]['anims']
             behind_restore_transforms = [f['transform'] for f in behind_restore['frames'] if f['transform']]
@@ -1250,12 +1313,16 @@ def main():
                     const selected = menu.querySelector('.mb-menu-item-selected');
                     const check = selected?.querySelector('.mb-menu-check');
                     const selStyle = selected ? getComputedStyle(selected) : null;
+                    const plan = (value) => Math.round(parseFloat(value));
                     return { items: menu.querySelectorAll('.mb-menu-item').length,
                              animated: menu.getAnimations().length >= 1,
                              expanded: trigger.getAttribute('aria-expanded'),
                              selected: selected?.querySelector('.mb-menu-label')?.textContent,
-                             radius: cs.borderTopLeftRadius, shadow: cs.boxShadow, padding: cs.paddingTop,
-                             itemHeight: item.offsetHeight,
+                             radius: cs.borderTopLeftRadius, shadow: cs.boxShadow,
+                             padding: [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].map(plan),
+                             menuW: Math.round(menu.getBoundingClientRect().width),
+                             itemW: Math.round(item.getBoundingClientRect().width),
+                             itemH: item.offsetHeight,
                              itemRadius: getComputedStyle(item).borderTopLeftRadius,
                              selectedBg: selStyle?.backgroundColor, selectedColor: selStyle?.color,
                              selectedWeight: selStyle?.fontWeight,
@@ -1267,19 +1334,45 @@ def main():
             assert menu_state['selected'] == 'Most recent', menu_state
             assert px(menu_state['radius']) >= 16, menu_state
             assert menu_state['shadow'] != 'none', menu_state
-            assert px(menu_state['padding']) >= 6, menu_state
-            assert menu_state['itemHeight'] >= 46, menu_state
-            assert px(menu_state['itemRadius']) >= 20, menu_state
-            assert menu_state['selectedBg'] == 'rgb(218, 235, 224)', menu_state
-            assert menu_state['selectedColor'] == 'rgb(26, 58, 39)', menu_state
-            assert int(menu_state['selectedWeight']) >= 600, menu_state
+            # The shell has no inset: the rows own their horizontal padding and
+            # reach both menu edges (full-width hover / focus rectangle).
+            assert menu_state['padding'] == [0, 0, 0, 0], menu_state
+            assert abs(menu_state['menuW'] - menu_state['itemW']) <= 1, menu_state
+            assert menu_state['itemH'] >= 46, menu_state
+            assert px(menu_state['itemRadius']) == 0, menu_state
+            # Selection is marked by the trailing check only, never by a row fill.
+            assert menu_state['selectedBg'] in ('rgba(0, 0, 0, 0)', 'transparent'), menu_state
             assert menu_state['check'] and menu_state['checks'] == 4, menu_state
             page.wait_for_timeout(260)
             check_opacity = page.evaluate("() => Number(getComputedStyle(document.querySelector('.mb-menu-item-selected .mb-menu-check')).opacity)")
             assert check_opacity > 0.9, check_opacity
             menu_state['checkOpacity'] = check_opacity
             assert px(page.evaluate("() => getComputedStyle(document.querySelector('.mb-menu-item:not(.mb-menu-item-selected) .mb-menu-check')).opacity")) == 0
+            # Hovering paints the whole row width and nothing outside it.
+            page.locator('.mb-menu-item', has_text='Alphabetical').hover()
+            page.wait_for_timeout(180)
+            hover_state = page.evaluate(
+                """() => {
+                    const menu = document.querySelector('.mb-menu');
+                    const item = document.querySelector('.mb-menu-item-active');
+                    if (!item) return null;
+                    const r = item.getBoundingClientRect();
+                    const m = menu.getBoundingClientRect();
+                    return { bg: getComputedStyle(item).backgroundColor,
+                             x: Math.round(r.x), right: Math.round(r.right),
+                             menuX: Math.round(m.x), menuRight: Math.round(m.right) };
+                }"""
+            )
+            assert hover_state is not None, 'hovering a row must give it the active highlight'
+            assert hover_state['bg'] != 'rgba(0, 0, 0, 0)', hover_state
+            assert abs(hover_state['x'] - hover_state['menuX']) <= 1 and abs(hover_state['right'] - hover_state['menuRight']) <= 1, hover_state
+            menu_state['hover'] = hover_state
             shoot(page, 'expressive-select.png')
+            # Reopen for the keyboard selection: the hover moved the active row.
+            page.keyboard.press('Escape')
+            page.wait_for_selector('.mb-menu', state='detached')
+            page.locator('[data-mb-id="sort"]').click()
+            page.wait_for_selector('.mb-menu[role="listbox"]')
             page.keyboard.press('ArrowDown')
             page.keyboard.press('Enter')
             page.wait_for_timeout(250)
@@ -1647,6 +1740,28 @@ def main():
                 "(() => { const c = document.querySelector('.mb-caret'); return { opacity: getComputedStyle(c).opacity, transform: c.style.transform }; })()")
             assert caret_pos['opacity'] == '1', caret_pos
             assert 'translate3d' in caret_pos['transform'], caret_pos
+            # While typing the caret stays solid (the blink animation is paused);
+            # it blinks again a moment after the last keystroke.
+            typing_caret = page.evaluate(
+                """() => {
+                    const caret = document.querySelector('.mb-caret');
+                    const cs = getComputedStyle(caret);
+                    return { typing: caret.classList.contains('mb-caret-typing'),
+                             animation: cs.animationName, background: cs.backgroundColor };
+                }"""
+            )
+            assert typing_caret['typing'] and typing_caret['animation'] == 'none', typing_caret
+            assert typing_caret['background'] not in ('rgba(0, 0, 0, 0)', 'transparent'), typing_caret
+            page.wait_for_timeout(1000)
+            idle_caret = page.evaluate(
+                """() => {
+                    const caret = document.querySelector('.mb-caret');
+                    return { typing: caret.classList.contains('mb-caret-typing'),
+                             animation: getComputedStyle(caret).animationName };
+                }"""
+            )
+            assert not idle_caret['typing'] and idle_caret['animation'] == 'mb-caret-blink', idle_caret
+            results['caret_blink'] = {'typing': typing_caret, 'idle': idle_caret}
             page.evaluate(
                 """() => {
                     const field = document.querySelector('[data-mb-id="draft"]');
@@ -1747,6 +1862,8 @@ def main():
             shoot(page, 'kit-alert.png')
             page.mouse.click(10, 300)
             page.wait_for_selector('.mb-dialog', state='hidden')
+            page.wait_for_timeout(380)
+            assert_label_restored(page, '[data-mb-id="alertHere"]')
             results['alert_smooth'] = {
                 'origin': alert_origin, 'mid': alert_mid, 'scale': alert_scale,
                 'transform': alert_transform, 'insets': first_alert_inset,
@@ -1782,6 +1899,9 @@ def main():
             dim = fs_swap['windows'][0]['anims']
             old_slide = find_anim_containing(dim, 'translateX(-50%)')
             assert old_slide is not None, dim
+            fs_primary = next(a for a in fs_swap['windows'][-1]['anims'] if a['fill'] == 'both' and a['frames'] and a['frames'][0]['clipPath'])
+            assert fs_primary['easing'] == TRANSITION_EASING, fs_primary
+            assert old_slide['easing'] == TRANSITION_EASING, old_slide
             assert any(f['filter'] for f in old_slide['frames'] if f['filter']), old_slide
             assert any(f['transform'] and 'translateX(0%)' in f['transform'] for f in old_slide['frames']), old_slide
             freeze_and_shoot(page, 'kit-transition-fullscreen.png')
@@ -1802,6 +1922,8 @@ def main():
             assert fs_alert and 'translateY(28px)' in (fs_alert[0]['t'] or ''), fs_alert
             page.keyboard.press('Escape')
             page.wait_for_selector('.mb-dialog', state='hidden')
+            page.wait_for_timeout(380)
+            assert_label_restored(page, '[data-mb-id="detailAlert"]')
             results['transition_fullscreen'] = {
                 'first': fs_frames[0], 'last': fs_frames[-1], 'alert': fs_alert,
                 'old_slide': old_slide,
@@ -1817,6 +1939,7 @@ def main():
             assert [w['title'] for w in fb_swap['windows']] == ['Kit', 'Details'], [w['title'] for w in fb_swap['windows']]
             fb_child = fb_swap['windows'][1]
             fb_child_primary = next(a for a in fb_child['anims'] if a['fill'] == 'both' and a['frames'] and a['frames'][0]['clipPath'])
+            assert fb_child_primary['easing'] == TRANSITION_EASING, fb_child_primary
             fb_behind = find_anim_containing(fb_swap['windows'][0]['anims'], 'translateX(-50%)')
             assert fb_behind is not None, fb_swap['windows'][0]['anims']
             assert fb_behind['duration'] == fb_child_primary['duration'] and fb_behind['easing'] == fb_child_primary['easing'], (fb_behind, fb_child_primary)

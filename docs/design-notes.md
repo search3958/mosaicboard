@@ -272,7 +272,7 @@ class HTTP {
 | `checkbox` | `label.mb-checkbox` + 透明な `input[type=checkbox]`（全面オーバーレイ）+ `.mb-checkbox-box > svg.mb-checkbox-mark` | 独自描画。チェックは SVG パスの `stroke-dashoffset` 描画、押下時にスプリング＋リップル。`aria`/キーボードはネイティブ input が担保 |
 | `switch` | `label.mb-switch` + 透明な `input` + `.mb-switch-track > .mb-switch-handle` | 独自描画。トラック色とノブ移動を CSS transition |
 | `radio-group` / `radio` | `div.mb-radio-group` + `label.mb-radio` + 透明な `input[type=radio]` + `.mb-radio-circle > .mb-radio-dot` | グループの uid から name を生成。内ドットはスプリングで拡大 |
-| `select` / `option` | `div.mb-select[role=combobox]` + `.mb-select-value` + body 直下の `.mb-menu[role=listbox] > .mb-menu-item[role=option]`（`.mb-menu-label` + `.mb-menu-check`） | **ネイティブ `<select>` は使わない**。M3 メニュー：角丸 20px・`--mb-shadow-4`・padding 8px・項目高さ 48px のピル（角丸 999px）・選択中は Primary Container 背景＋右端チェックアイコン。↑↓ / Home / End / Enter / Space / Escape / Tab とマウスで選択 |
+| `select` / `option` | `div.mb-select[role=combobox]` + `.mb-select-value` + body 直下の `.mb-menu[role=listbox] > .mb-menu-item[role=option]`（`.mb-menu-label` + `.mb-menu-check`） | **ネイティブ `<select>` は使わない**。Material 2 風メニュー：外枠は角丸 20px・`--mb-shadow-4`、**外枠の padding は 0**で項目は**角丸 0**・左右 20px パディング、項目幅＝メニュー幅（全幅の矩形ホバー／キーボードフォーカス）。選択中は背景色を変えず**右端のチェックアイコンのみ**。開いた直後は行をハイライトせず、ポインタ移動／キー操作で初めてアクティブ行を塗る。↑↓ / Home / End / Enter / Space / Escape / Tab とマウスで選択 |
 | `slider` | `input[type=range].mb-slider` | `min`/`max`/`step`、`input` / `change` リスナー |
 | `progress` | `div.mb-progress[role=progressbar]` + 確定バー `.mb-progress-track > .mb-progress-bar` / 円形不確定 `svg.mb-progress-spinner`（track + arc の 2 円） / 横長不確定 `.mb-progress-linear-track > .mb-progress-linear-bar` | 円形は CSS の `stroke-dasharray` / `stroke-dashoffset` アニメーション（`mb-spinner-snake`）＋回転。`variant="linear"` は `value` 未指定または `indeterminate="true"` で左右ループ（`mb-linear-loop`）。`indeterminate="true"` で circular、`variant="linear"` で linear |
 | `image` | `img.mb-image` | `src` を解決、`alt=""`、`draggable=false` |
@@ -292,7 +292,7 @@ class HTTP {
 - `showError(error)` は `.mb-error-panel.mb-error-toast` を即時追加する（トースト用の WAAPI アニメーションは使わない）。
 - `mount` した DOM のルートは状態更新で差し替えない（部分更新のため要素の同一性が保たれる）。
 - `UI.alert` は `document.body` に `.mb-dialog-backdrop` + `div.mb-dialog[role=alertdialog][aria-modal=true]`（タイトル・本文・OK ボタン）を追加する独自モーダル。OK ボタン、Enter、Escape で閉じ、フォーカスを OK に移す。連続呼び出しはキュー表示。`window.alert()` は使用しない。`destroy()` で開いているダイアログとキューを破棄する。
-- `web/style.css` は Material 3 Expressive のテーマ。色は `--mb-*` 変数（`theme.js` が要素へ設定）だけを参照し、既定値はブランドカラー `#449966` から導出したもの。角丸は M3 と M2 の中間（カード 20px / グループ 16px / メニュー 20px / ダイアログ・シート 24px / 入力・プルダウンは M2 風の 4px ＋下線 / ボタンはピル）、白サーフェス＋最小限の枠線、補助文字は無彩色グレー。チャットバブルは影なし（受信 = Primary Container、送信 = Primary / on-primary）。グラデーションやガラス調の装飾、リップルは使わない。
+- `web/style.css` は Material 3 Expressive のテーマ。色は `--mb-*` 変数（`theme.js` が要素へ設定）だけを参照し、既定値はブランドカラー `#449966` から導出したもの。角丸は M3 と M2 の中間（カード 20px / グループ 16px / メニュー 20px / ダイアログ・シート 24px / 入力・プルダウンは M2 風の 4px ＋下線 / ボタンはピル＝**長辺 / 2 を上限**）、白サーフェス＋最小限の枠線、補助文字は無彩色グレー。チャットバブルは影なし（受信 = Primary Container、送信 = Primary / on-primary）。グラデーションやガラス調の装飾、リップルは使わない。
 - `web/icons.css` は 0f8 アイコン 100 種の mask 画像（`tools/sync-icons.mjs` が生成）。`<icon>` と各ウィジェットの `icon=` はこのファイルだけで描画され、外部 CDN を参照しない。
 - `web/index.html` の右上に **Examples ▾** フローティングランチャーがあり、全 Example へ切り替えられる（現在の Example をハイライト）。
 
@@ -306,7 +306,7 @@ class HTTP {
 - アニメーションは Web Animations API と CSS transition に依存。`prefers-reduced-motion: reduce` では即時反映。他ブラウザ（Safari / Firefox）とモバイル実機での挙動は未検証（`clip-path` の keyframe 補間、SVG `stroke-dasharray` の補間、`inert` は特に未確認）。
 - 多言語はフラットな key→文字列 JSON のみ。複数形・補間・RTL・日付/数値書式は未対応。
 - `bottom-sheet` はドラッグで閉じられない（スクリム / Escape / `UI.hide` のみ）。並び替えリストはタッチ長押し・自動スクロール・行高の変化アニメーションに未対応。
-- 光学カーソル `caret="smooth"` は任意・実験的機能で、既定は無効（理由と限界は 16 節）。`caret` を有効にした入力欄では、テキスト選択のハイライトと IME 変換中のカーソルはネイティブ描画に戻る。
+- 光学カーソル `caret="smooth"` は任意・実験的機能で、既定は無効（理由と限界は 16 節）。`caret` を有効にした入力欄では、テキスト選択のハイライトと IME 変換中のカーソルはネイティブ描画に戻る。入力イベント／カーソル移動の直後は点滅を止めて常時点灯し、入力が 700ms 止まると点滅を再開する（`.mb-caret-typing` が `animation: none` を付ける）。
 - `<tab panel="...">` のパネル開閉は Renderer が所有するため、同じパネルを Wren の `UI.show`/`UI.hide` と併用すると状態がずれる可能性がある（併用しない前提）。
 - `sidebar` は `window` 直下、`fab` は `window` 直下（右下固定）に置く前提。埋め込みウィンドウ内の `sidebar` はそのウィンドウ内に重なる。
 - 埋め込み画面は UI ファイルのみを持ち、エントリーの `App` クラスのロジックと状態を共有する（埋め込み専用 Wren・独立状態は未対応）。
@@ -336,6 +336,7 @@ class HTTP {
   - `kit.test.mjs`（24 件） — 同梱アイコン名の検査と未知名エラー、`radius` 属性の拒否、`button size` トークン、`transition` 属性・manifest の検証、`bottom-nav` の重複/親子規則、`chat-bubble side`、`caret` の列挙値、並び替えの行キー、`bottom-sheet` の真偽値強制・`on-change`、並び替えリストの `bind`/`on-change`、ボトムナビ選択、`UI.toast`（ラベル生成・実行・未知ハンドラ）、`UI.alert`、`Storage`（正規化・名前空間分離・壊れた値・容量超過・Wren からの永続化と再起動後の復元・構造化エラー）
   - `i18n.test.mjs`（10 件） — manifest の `defaultLocale`/`locales`、`@string/key` 展開、`detectLocale`、`I18nCatalog` のフォールバック・未知ロケール、リソース検証、実行時の自動選択と Wren `I18n` API、セレクト連動、エラーコード、kit の英語/日本語とライブ切替
   - `transitions.test.mjs`（3 件） — 前進時の遷移モードとスクロール位置の履歴記録、戻り時のモード（fullscreen/instant）再現とスクロール復元、失敗した戻りでの履歴維持
+  - `motion.test.mjs`（10 件） — 画面遷移のイージング（開く・閉じる・smooth / fullscreen の全レイヤーが `cubic-bezier(0.65, 0.29, 0.01, 1)`）、`radiusCap()`（長辺 / 2 の上限・未知値・負値）、キャップ済み角丸のモーフィング幾何、光学カーソルの点滅停止と 700ms 後の再開（`createCaretBlinker()`・フェイクタイマー）、プルダウンのスタイル契約（外枠 padding 0 / 項目角丸 0 / 選択行に背景なし・チェックのみ）、`.mb-caret-typing` の `animation: none`
 - ブラウザ E2E（Chromium headless + Playwright、`tests/e2e/browser_check.py`、全項目パス）:
   - 全画面ウィンドウ: `.app-root > .mb-window` がビューポート全体（例: 960×720、x=0、y=0）を覆うこと
   - ランチャー: **Examples ▾** を開閉でき、各 Example へのリンクと現在ページのハイライトがあること
@@ -346,10 +347,10 @@ class HTTP {
   - Navigation & embed: 埋め込みウィンドウ（`.mb-window` 2 個、タイトル `Embedded widget`）、共有状態の双方向同期（widget→main / main→widget）、履歴（main→details→settings→details→main）、各遷移後の再構築と状態保持、破棄済み旧埋め込みボタンのクリックでハンドラが呼ばれないこと
   - HTTP time: ローカル `/api/time?timeZone=Asia/Tokyo` と公開 API `clockoftheworld.com` から取得して表示。fetch を 450ms 遅延させ、**読み込み中に `progress` の横長不確定バーがカードの上に表示されること（`mb-progress-linear`・`mb-linear-loop`・左から右へのキーフレーム）と完了後に `hidden` で高さ 0 になること**を確認
   - エラー表示: 構文エラー、未定義ハンドラ、実行時エラー、manifest 欠落。`error_toast_state` で**アニメーション 0 件・`animationName: none`・左ボーダー 0px・エラー色 `rgb(179, 38, 30)`・白文字・20 文字＋`…` の概要**を確認し、詳細（`app/main.ui:3:40` 等）が `console_errors` に残ることを確認
-  - Expressive: ブランドカラー `#449966`・補助グレー `#5F5F5F` の適用、新コンポーネント 16 種の描画、写真付きカード（画像幅＝カード幅・`object-fit: cover`・角丸 20px）、タブ（インジケータ移動・`aria-selected`・`panel` 自動開閉）、リスト（0px ギャップ・角丸 24px・行クリック）、アコーディオン（高さの途中値 < 開き切り）、コンテナ拡大遷移（ボタン起点 / リスト項目起点 / ヘッダー戻る逆再生を WAAPI キーフレームの始点・終点と途中のバウンディングで検証）、`<window primary>` の `#3A6DF0` 適用と戻り後の `#449966` 復帰、サイドバー（スライド・スクリム・Escape・`inert`/`aria-hidden`・状態ログ）、拡張 FAB（3 アクション・ステガー・実行後クローズ）、独自プルダウン（4 項目・アニメーション・キーボード/マウス/Escape）、独自チェックボックス（`mb-checkbox-on`・パス描画中の中間値・リップル）、ラジオ、スイッチ、show/hide の高さアニメーション
+  - Expressive: ブランドカラー `#449966`・補助グレー `#5F5F5F` の適用、新コンポーネント 16 種の描画、写真付きカード（画像幅＝カード幅・`object-fit: cover`・角丸 20px）、タブ（インジケータ移動・`aria-selected`・`panel` 自動開閉）、リスト（0px ギャップ・角丸 24px・行クリック）、アコーディオン（高さの途中値 < 開き切り）、コンテナ拡大遷移（ボタン起点 / リスト項目起点 / ヘッダー戻る逆再生を WAAPI キーフレームの始点・終点と途中のバウンディングで検証）、`<window primary>` の `#3A6DF0` 適用と戻り後の `#449966` 復帰、サイドバー（スライド・スクリム・Escape・`inert`/`aria-hidden`・状態ログ）、拡張 FAB（3 アクション・ステガー・実行後クローズ）、独自プルダウン（4 項目・アニメーション・キーボード/マウス/Escape）、**プルダウンが外枠 padding 0・項目角丸 0・メニュー幅＝項目幅・全幅の矩形ホバー・選択行は背景なしでチェックのみ**であること、**開閉とも `cubic-bezier(.65, .29, .01, 1)`**、**button / chip の角丸が 999px にならず長辺 / 2 以下**であること、独自チェックボックス（`mb-checkbox-on`・パス描画中の中間値・リップル）、ラジオ、スイッチ、show/hide の高さアニメーション
   - Brand theme: `theme.primary`（`#B24A00`）がボタン背景 `rgb(178, 74, 0)`・タブ・チェック・FAB に反映され、トーンが既定と異なること
-  - Kit: ツールバー / ボタングループ / アイコン / ボトムナビ / ボトムシート / チャットバブル / 並び替えリストの描画、アイコンがローカル CSS の mask で描かれ CDN を参照しないこと、ボタンサイズの高さ階段（32/40/48/56/64px）・`aria-pressed`・`disabled`・アイコンオンリーボタンの `aria-label`、ボトムナビがウィンドウ下端に固定されること、チャットの左右寄せと時刻および**バブルの色（受信 = Primary Container / 送信 = Primary・影なし）**、数値カウンタの上下方向フェードとゴースト除去、ドラッグ／`Alt+↑↓` の並び替えと `bind`/`on-change`、ボトムシートのスライド・スクリム・Escape・外側タップ・`inert`・開閉イージング、トーストの拡大＋ブラー・アクション実行・自動消滅、`Storage` の保存→リロード復元とキー名前空間、**smooth アラートの移動＋長辺スケール＋クロップ・背後画面が縮小しないこと・内容の同時開始**、fullscreen の `translateX(50%)`＋左半分クロップと旧画面の `translateX(-50%)` スライド、**戻りでの fullscreen / instant 維持**、**ヘッダー戻る／UI.back のスクロール位置復元**、`caret="smooth"` の追従と IME 中のフォールバック
-  - 遷移の詳細（E2E 追加分）: smooth の**背後のブラーなし（`backdrop: none`）・旧画面の `scale(1)→scale(0.94)`・新画面の `translate(dx,dy) scale(s)`（長辺比）＋ローカルクロップの几何一致・内容アニメーションの delay 0 / 同一 startTime**、戻り時の**子縮小・背景復帰（0.94→1）・スクリム・内容ブラーの同一 duration/easing/startTime**、ヘッダー戻る／`UI.back()` の**スクロール位置復元**、fullscreen の旧画面 `translateX(-50%)`、**戻りでの fullscreen / instant モード維持**、smooth アラートの**移動＋拡大（scale < 0.8）・背後画面が縮小しないこと**、M3 プルダウンの角丸 20px / shadow / 項目 48px / 選択色 / チェックアイコン、カード内スクロールの padding 保持と画面直下スクロールの二重余白解消、スネークスピナー（SVG・`stroke-dasharray`・`border 0px`）、チャットバブルとカードの影、tonal 多用（outlined 0）、**ja-JP ロケール自動選択と kit ライブ切替**
+  - Kit: ツールバー / ボタングループ / アイコン / ボトムナビ / ボトムシート / チャットバブル / 並び替えリストの描画、アイコンがローカル CSS の mask で描かれ CDN を参照しないこと、ボタンサイズの高さ階段（32/40/48/56/64px）・`aria-pressed`・`disabled`・アイコンオンリーボタンの `aria-label`、ボトムナビがウィンドウ下端に固定されること、チャットの左右寄せと時刻および**バブルの色（受信 = Primary Container / 送信 = Primary・影なし）**、数値カウンタの上下方向フェードとゴースト除去、ドラッグ／`Alt+↑↓` の並び替えと `bind`/`on-change`、ボトムシートのスライド・スクリム・Escape・外側タップ・`inert`・開閉イージング、トーストの拡大＋ブラー・アクション実行・自動消滅、`Storage` の保存→リロード復元とキー名前空間、**smooth アラートの移動＋長辺スケール＋クロップ・背後画面が縮小しないこと・内容の同時開始**、**ダイアログを OK / Enter / Escape / スクリムで閉じた後にトリガーの文字が `opacity 1` / `filter: none` で残ること**、fullscreen の `translateX(50%)`＋左半分クロップと旧画面の `translateX(-50%)` スライド、**戻りでの fullscreen / instant 維持**、**ヘッダー戻る／UI.back のスクロール位置復元**、`caret="smooth"` の追従と IME 中のフォールバック、**入力中は `animation: none` で点滅が止まり、1000ms 後に `mb-caret-blink` へ戻ること**
+  - 遷移の詳細（E2E 追加分）: smooth の**背後のブラーなし（`backdrop: none`）・旧画面の `scale(1)→scale(0.94)`・新画面の `translate(dx,dy) scale(s)`（長辺比）＋ローカルクロップの幾何一致・内容アニメーションの delay 0 / 同一 startTime**、戻り時の**子縮小・背景復帰（0.94→1）・スクリム・内容ブラーの同一 duration/easing/startTime**、ヘッダー戻る／`UI.back()` の**スクロール位置復元**、fullscreen の旧画面 `translateX(-50%)`、**戻りでの fullscreen / instant モード維持**、smooth アラートの**移動＋拡大（scale < 0.8）・背後画面が縮小しないこと**、**Material 2 風プルダウンの角丸 20px / shadow / 外枠余白 0 / 項目 48px・角丸 0 / メニュー幅＝項目幅 / 全幅ホバー / 選択色なし・チェックのみ**、カード内スクロールの padding 保持と画面直下スクロールの二重余白解消、スネークスピナー（SVG・`stroke-dasharray`・`border 0px`）、チャットバブルとカードの影、tonal 多用（outlined 0）、**ja-JP ロケール自動選択と kit ライブ切替**
   - Reduced motion: `reduced_motion='reduce'` のコンテキストでインジケータのアニメーションが 0 件、遷移中クラスが付かず、show/hide が即時に `hidden` になること
   - スクリーンショット: `docs/screenshots/`（`expressive.png`, `expressive-motion.png`, `expressive-controls.png`, `expressive-details.png`, `expressive-accordion.png`, `expressive-sidebar.png`, `expressive-fab.png`, `expressive-select.png`, `brand-theme.png`, `counter.png`, `showcase.png`, `showcase-dialog.png`, `showcase-settings.png`, `components.png`, `components-controls.png`, `dialog.png`, `navigation.png`, `navigation-details.png`, `http-time-local.png`, `http-time.png`, `error-parse.png`, `error-handler.png`, `error-runtime.png`）
 - スクリーンショット取得環境: Chromium headless はシステムライブラリ不足のため、Debian trixie の必要ライブラリをワークスペース側に展開して `LD_LIBRARY_PATH` で読み込ませた。リポジトリ本体の動作には関係しない。
@@ -369,7 +370,7 @@ class HTTP {
 
 ### 形・余白
 
-- 角丸: カード 20px、リスト・アコーディオン・ツールバー・トースト 16px、**メニュー 20px（項目はピル）**、ダイアログ・ボトムシート 24px、FAB 本体 16px、ボタン・チップ・バッジ・下部ナビのインジケータはピル。入力欄とプルダウンは **Material 2 風**の塗り（`surface-container-high`）＋下端 1px の線、角丸は上端のみ 4px。フォーカス時は下線が Primary の 2px 相当になる（`box-shadow: inset 0 -1px 0`）。
+- 角丸: カード 20px、リスト・アコーディオン・ツールバー・トースト 16px、**メニュー 20px（項目は角丸 0 の全幅行）**、ダイアログ・ボトムシート 24px、FAB 本体 16px、ボタン・チップ・バッジ・下部ナビのインジケータはピル（**計算値は長辺 / 2 を上限**）。入力欄とプルダウンは **Material 2 風**の塗り（`surface-container-high`）＋下端 1px の線、角丸は上端のみ 4px。フォーカス時は下線が Primary の 2px 相当になる（`box-shadow: inset 0 -1px 0`）。
 - 枠線は最小限: カード・リスト・アコーディオン・メニュー・ツールバー・埋め込みウィンドウは外枠を持たず、サーフェス色の差・影・余白で整理する。リストとアコーディオンの行間、入力欄の下線だけをヘアラインとして残す。
 - 影は 4 段階（1〜4）にカード専用の薄い `--mb-shadow-card`（広い 10px ブラーの α 0.04 ＋ 0.025）を加える。主役の面（ダイアログ・シート・トースト・FAB・メニュー）だけが強い影を持ち、グラデーションやガラス表現は使わない。チャットバブルは影を持たない。
 - チャットバブル: 受信（`received`）は Primary Container ＋ on-primary-container、送信（`sent`）は Primary ＋ on-primary（白）。作者名・時刻もその色に追従する。
@@ -389,7 +390,7 @@ class HTTP {
 
 - **旧画面と新画面の同時表示**: `instant` 以外では、`prepareSwap()` が旧画面の DOM リスナー・イベント・状態購読を外し（`_teardownTree({ keepRoot: true })`）、旧画面の要素を `_outgoing` として保持する。ランタイムは `destroy()` を呼ばずに新画面をマウントし、アニメーション完了後に旧画面とスクリムを破棄する。これにより「片方が消えてから新しい方を描く」のではなく、本当に両方が描画される。
 - **smooth（開く）**: 押下要素の矩形から `scale = max(w,h) / max(vw,vh)`（長辺比の等倍率スケール、アスペクト比維持）、中心合わせの `translate(dx,dy)`、および**新しい画面のローカル座標系**での `clip-path: inset(...)` を計算する（`smoothGeometry()`）。変換後の可視領域が押下矩形にピッタリ重なるよう、ローカルクロップは `(vw/2 - w/(2s), vh/2 - h/(2s))` で求める。キーフレームは `{ transform: translate(dx,dy) scale(s); clipPath: inset(local) }` → `{ transform: translate(0,0) scale(1); clipPath: inset(0) }` の 1 本で、位置・スケール・クロップを同時に補間する。背後の旧画面は `scale(1) → scale(0.94)` に縮小し、スクリム（`backdrop-filter: none`、暗いベールのみ）が暗転させる。**背後のブラーは廃止**。新画面の `.mb-window-content` は同じ duration・**delay 0**・`fill: both` で `opacity 0 + blur(4px)` からフェードインし、変形と同一 `startTime` で始まる（70ms 遅れのチラつきを解消）。
-- **smooth（戻る）**: 入ってきた画面（子）を上に残したまま、逆のキーフレーム（全画面 → `translate(dx,dy) scale(s)` ＋ローカルクロップ）を `EASING.close` で再生する。背後の親画面は `scale(0.94) → scale(1)`、スクリムは `opacity 1 → 0`、子の内容は `opacity 1 + blur(0) → 0 + blur(4px)` をすべて**同じ duration / easing / 開始時刻**で動かす。旧画面がペアの親を背面に置く。
+- **smooth（戻る）**: 入ってきた画面（子）を上に残したまま、逆のキーフレーム（全画面 → `translate(dx,dy) scale(s)` ＋ローカルクロップ）を `EASING.transition` で再生する。背後の親画面は `scale(0.94) → scale(1)`、スクリムは `opacity 1 → 0`、子の内容は `opacity 1 + blur(0) → 0 + blur(4px)` をすべて**同じ duration / easing / 開始時刻**で動かす。旧画面がペアの親を背面に置く。
 - **fullscreen**: 新画面を `translateX(50%)`（幅 100% なので中心が画面右端）＋`clip-path: inset(0 0 0 50%)`（左半分をクロップ）から、`translateX(0)` ＋`inset(0)` へ。**旧画面は `translateX(0%) → translateX(-50%)`（50vw 左へスライド）＋ `brightness(1) → brightness(0.72)`** で暗転する。戻りは逆再生（子が右 50% へ抜け、親が `translateX(-50%) + brightness(0.72)` から `translateX(0%) + brightness(1)` へ同じ duration / easing / startTime で戻る）。
 - **instant**: `prepareSwap()` が `false` を返して旧画面を破棄し、アニメーションなしでマウントする（戻りも同じ）。
 - **スクロール位置の復元**: `navigate()` で離れる直前に `renderer.captureScroll()` が `.mb-window-content` と全 `.mb-scroll` の `scrollTop` を採取し、履歴エントリに保存。戻り先マウント直後に `restoreScroll()` が `behavior: 'instant'` で書き戻す（CSS の `scroll-behavior: smooth` によるフラッシュを避けるため）。
@@ -398,11 +399,17 @@ class HTTP {
 
 ### アラートの演出
 
-- **smooth**: ダイアログの自然サイズ（`offsetWidth/Height`）から `scale = 長辺(トリガー) / 長辺(ダイアログ)` を求め、トリガー中心への `translate(dx,dy)` とローカルクロップを計算（`_dialogGeometry()`）。`{ transform, clipPath, opacity }` を 420ms で補間し、**位置移動と拡大がはっきり見える**ようにした。タイトル・本文・操作は delay 0・同じ duration のブラー＋フェード。**背後の画面は一切縮小しない**（暗転のバックドロップのみ、`backdrop-filter: none`）。**起点ボタンの `.mb-label` はブラーしながら透明になる**（閉じると元に戻る）。閉じると押した要素へ向かって縮小して戻る。起点が無い場合（タイマー等）は下からのスライドインにフォールバックする。
+- **smooth**: ダイアログの自然サイズ（`offsetWidth/Height`）から `scale = 長辺(トリガー) / 長辺(ダイアログ)` を求め、トリガー中心への `translate(dx,dy)` とローカルクロップを計算（`_dialogGeometry()`、クロップの角丸も `radiusCap()` で長辺 / 2 にクランプ）。`{ transform, clipPath, opacity }` を 420ms で補間し、**位置移動と拡大がはっきり見える**ようにした。タイトル・本文・操作は delay 0・同じ duration のブラー＋フェード。**背後の画面は一切縮小しない**（暗転のバックドロップのみ、`backdrop-filter: none`）。**起点ボタンの `.mb-label` はブラーしながら透明になる**（閉じると元に戻る）。閉じると押した要素へ向かって縮小して戻る。起点が無い場合（タイマー等）は下からのスライドインにフォールバックする。
+- **トリガー文字が消えたままになるバグ（原因と対策）**: エントランスの `.mb-label` アニメーションは `fill: 'both'` で `opacity: .1` ＋ `blur(5px)` を保持する。旧実装は閉じる時に `fill: none` の逆フェードを重ねていただけだったため、その逆フェードが終わると**まだ生きているエントランスの forwards fill が再び勝ち**、ボタンの文字が透明・ぼけたまま残った。対策として `_restoreTriggerLabel()` がエントランスの Animation を参照保持し、閉じる時に「現在値 → `opacity 1` / `filter: none`」の復帰アニメーションを先に作ってからエントランスを `cancel()` する。OK / Enter / Escape / スクリムタップ / 連続アラート / teardown のどの経路でも同じ処理を通る。
 - **fullscreen**: 従来の「下からの小さなスライドイン」（`translateY(28px)` + `scale(0.98)` → なし）。
 - **instant**: アニメーションなし。
 - 外側（バックドロップ）のクリックでも閉じる。OK / Enter / Escape は従来どおり。
 - 閉じるアニメーションは `EASING.close = cubic-bezier(1, 0, .52, .94)`。ボトムシート・サイドバー・プルダウン・アコーディオン・show/hide の閉じ側も同じイージングに統一した（開く側は emphasized）。
+
+### 画面遷移のイージングと角丸の上限
+
+- **画面遷移は開くも閉じるも `EASING.transition = cubic-bezier(.65, .29, .01, 1)`** に統一した。`smooth` / `fullscreen` の画面本体・内容のブラー／フェード・背後の縮小と復帰・スクリムはすべて同じタイミングオブジェクトを共有する。アラートの拡大は画面遷移ではないため従来どおり（開く: emphasized、閉じる: close）。
+- ピルの角丸は CSS では `999px` のままだと**計算値**が過大になり、コンテナ拡大の補間が「角が最初だけ丸すぎて途中で戻る」不自然な動きになる。そこで `radiusCap(radius, rect) = min(radius, 長辺 / 2)` を導入し、(1) マウント時に `.mb-button` / `.mb-chip` / `.mb-tab` / `.mb-fab` / `.mb-fab-action` / `.mb-window-back` / `.mb-dialog-button` / `.mb-toast` のインライン角丸を長辺 / 2 に丸め（見た目は変わらない）、(2) `captureOrigin()` と `_dialogGeometry()` / `enterScreen()` / `leaveScreen()` の起点角丸も同じ関数でクランプする。`radius` 属性を UI ファイルから指定できない制約は従来どおり。
 
 ### テキストの方向付きフェード
 
@@ -433,7 +440,7 @@ class HTTP {
 
 - **`list` / `list-item`**: M3 の「connected list」を 1 コンポーネントで表現する。行間 0・行間罫線・グループ角丸 16px はコンポーネント側が持ち、`on-click` / `to` / `toggle` を書くだけで行全体が操作対象（`role=button`・Enter/Space）。子要素は右端の trailing に寄せるので、`badge` や `text` を並べるだけで副次情報を出せる。`list-item` 単体を遷移起点にするため、コンテナ拡大遷移は「リスト全体ではなく押された行の矩形」を使う。
 - **`accordion` / `accordion-item`**: 見出しは `title` 属性（本文は子要素）。開閉状態を真偽値の値として持つので、`bind` で状態と同期でき、`UI.show`/`UI.hide` でも操作できる。`toggle="id"` の対象にもなる。
-- **`select`**: ネイティブ `<select>` は見た目を M3 にできず、`option` のスタイルも効かないため、`role=combobox` + `role=listbox` の独自メニューに置き換えた。メニューは `body` へポータルし `position: fixed` で配置するので、スクロールコンテナ内でも切れない。M3 メニューとして角丸 20px・elevation・余白 8px・高さ 48px のピル項目・選択中は Primary Container ＋右端チェックアイコンを持つ。キーボードは ↑↓ / Home / End / Enter / Space / Escape / Tab、`aria-activedescendant` を更新する。値のバインディングと `on-change` は従来どおり。
+- **`select`**: ネイティブ `<select>` は見た目を M3 にできず、`option` のスタイルも効かないため、`role=combobox` + `role=listbox` の独自メニューに置き換えた。メニューは `body` へポータルし `position: fixed` で配置するので、スクロールコンテナ内でも切れない。外枠は角丸 20px・elevation を持ち、**padding は 0**。項目は角丸 0・左右 20px パディングでメニュー幅いっぱいに広がり、ホバー／キーボードフォーカスは全幅の矩形ハイライトになる（Material 2 のプルダウンの見え方）。選択状態は**右端のチェックアイコンだけで示し、行の背景色は変えない**。開いた直後はアクティブ行を塗らず、ポインタ／キー操作で初めて塗る（選択中の行が背景で強調されているように見えないようにするため）。キーボードは ↑↓ / Home / End / Enter / Space / Escape / Tab、`aria-activedescendant` を更新する。値のバインディングと `on-change` は従来どおり。
 - **`sidebar`**: `window` 直下に置くと `window` 全体に重なるオーバーレイとして描画される（コンテンツの flow を崩さない）。開閉は `UI.show`/`UI.hide`、`bind`（真偽値）、`toggle="id"` のどれでも同じ状態に収束する。閉じている間は `inert` でフォーカス不能。
 - **`fab`**: `<window>` 直下に置くと右下固定のレイヤーに入る。`fab-action` を持つと拡張 FAB。アクションは通常のボタンと同じイベント・遷移処理を通るため、`to="details"` もコンテナ拡大遷移の起点になる。
 - **`tabs`**: インジケータはタブ要素の `offsetLeft` / `offsetWidth` から計算するので、ラベルの長さが変わっても追従する。`panel="id"` を書くと選択タブのパネルだけを開き、他を折りたたむ（マウント時は無アニメーションで即時、切替時は高さアニメーション）。パネルの開閉を Renderer が所有することで、画面を再マウントしても「選択タブ以外は閉じている」状態が保たれる。
@@ -485,6 +492,7 @@ class HTTP {
 - 調査: ブラウザはキャレットを自前で描画し、CSS で位置を補間する方法はない。実現するには (a) ネイティブキャレットを `caret-color: transparent` で隠し、(b) 同じ書式のミラー要素に「カーソルまでの文字列＋ゼロ幅マーカー」を入れて座標を測り、(c) その座標へ CSS transition で動く代理キャレットを重ねる、という方法しかない。
 - 選択範囲のハイライトはブラウザが描くため、**滑らかに動かすことはできない**（代理で描くと日本語の行折り返し・双方向テキスト・絵文字でずれる）。そこで「選択中は代理キャレットを隠し、ネイティブのハイライトに任せる」方式にした。
 - IME は特に危険: 変換候補ウィンドウは**ネイティブキャレットの位置**に紐づくため、隠したままだと候補が画面外や別位置に出る環境がある。そこで `compositionstart` で代理キャレットを隠し `caret-color` を戻し、`compositionend` で再開する。E2E で compositionstart 中はネイティブ（`caret-color` が Primary）に戻り、終了後に代理に戻ることを確認した。
+- 点滅: 代理キャレットは CSS の `mb-caret-blink`（1.1s steps）で点滅するが、**入力中やカーソル移動直後に点滅すると目障り**なので、`input` / `keyup` / `click` / `selectionchange` のたびに `.mb-caret-typing`（`animation: none` ＋ Primary の塗り）を付け、最後の操作から 700ms で外して点滅を先頭から再開する（`createCaretBlinker()`、Word と同じ振る舞い）。
 - その他の限界: Web フォントの読み込みや祖先の `transform` / ズームでミラー計測が一時的にずれる、`scrollLeft`/`scrollTop` の補正は行うがスクロールバーの幅は考慮しない、`input type=text` と `textarea` のみ対応（数値・日付型は未対応）。
 - 判断: **既定はネイティブキャレット**。`caret="smooth"` を書いた入力欄だけが代理キャレットになる（オプトイン）。この機能は「動くが限界のある演出」であり、安定性を優先して既定にはしない。安定して動くのは Chromium の通常の日本語入力（変換中はネイティブに戻る）までで、Safari / Firefox / モバイル実機は未検証。
 

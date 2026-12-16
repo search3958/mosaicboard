@@ -26,6 +26,49 @@ const TYPOGRAPHY_PROPS = [
   'tabSize', 'overflowWrap', 'wordBreak',
 ];
 
+/** How long the caret stays solid after the last keystroke (Word-like). */
+export const BLINK_RESUME_MS = 700;
+
+/**
+ * Holds the proxy caret solid while the user types and lets it blink again
+ * once typing pauses. The blink itself is the CSS animation on `.mb-caret`;
+ * the `mb-caret-typing` class switches it off, so adding the class parks the
+ * caret in its lit state and removing it restarts the blink from the top.
+ *
+ * Split out from `attachSmoothCaret` so the timer logic can be tested without
+ * a DOM.
+ *
+ * @param {{classList: {add: Function, remove: Function}}} caretElement
+ * @param {{delay?: number, timers?: {setTimeout: Function, clearTimeout: Function}}} [options]
+ * @returns {{hold: () => void, stop: () => void, isHolding: () => boolean}}
+ */
+export function createCaretBlinker(caretElement, { delay = BLINK_RESUME_MS, timers } = {}) {
+  const timer = timers ?? {
+    setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
+    clearTimeout: (handle) => globalThis.clearTimeout(handle),
+  };
+  let handle = null;
+
+  const stop = () => {
+    if (handle !== null) {
+      timer.clearTimeout(handle);
+      handle = null;
+    }
+    caretElement.classList.remove('mb-caret-typing');
+  };
+
+  const hold = () => {
+    caretElement.classList.add('mb-caret-typing');
+    if (handle !== null) timer.clearTimeout(handle);
+    handle = timer.setTimeout(() => {
+      handle = null;
+      caretElement.classList.remove('mb-caret-typing');
+    }, delay);
+  };
+
+  return { hold, stop, isHolding: () => handle !== null };
+}
+
 function copyTypography(from, to) {
   const computed = globalThis.getComputedStyle(from);
   for (const prop of TYPOGRAPHY_PROPS) {
@@ -65,6 +108,9 @@ export function attachSmoothCaret(field, { document: doc = field.ownerDocument }
   caret.className = 'mb-caret';
   caret.setAttribute('aria-hidden', 'true');
   host.appendChild(caret);
+
+  // Typing parks the blink in the lit state; a short idle pause brings it back.
+  const blinker = createCaretBlinker(caret);
 
   field.classList.add('mb-field-smooth-caret');
   field.style.caretColor = 'transparent';
@@ -137,14 +183,22 @@ export function attachSmoothCaret(field, { document: doc = field.ownerDocument }
     rafId = globalThis.requestAnimationFrame ? globalThis.requestAnimationFrame(paint) : setTimeout(paint, 0);
   };
 
+  // Any keystroke or caret move is "typing": the caret stays solid for a
+  // moment instead of blinking under the user's eyes (Word does the same).
+  const onTyping = () => {
+    blinker.hold();
+    schedule();
+  };
+
   const onSelectionChange = () => {
-    if (doc.activeElement === field) schedule();
+    if (doc.activeElement === field) onTyping();
   };
   const onFocus = () => {
     enabled = true;
     schedule();
   };
   const onBlur = () => {
+    blinker.stop();
     caret.style.opacity = '0';
   };
   const onCompositionStart = () => {
@@ -164,9 +218,9 @@ export function attachSmoothCaret(field, { document: doc = field.ownerDocument }
 
   field.addEventListener('focus', onFocus);
   field.addEventListener('blur', onBlur);
-  field.addEventListener('input', schedule);
-  field.addEventListener('keyup', schedule);
-  field.addEventListener('click', schedule);
+  field.addEventListener('input', onTyping);
+  field.addEventListener('keyup', onTyping);
+  field.addEventListener('click', onTyping);
   field.addEventListener('scroll', onScroll);
   field.addEventListener('compositionstart', onCompositionStart);
   field.addEventListener('compositionend', onCompositionEnd);
@@ -185,18 +239,19 @@ export function attachSmoothCaret(field, { document: doc = field.ownerDocument }
 
   return {
     refresh: schedule,
-    state: () => ({ ...state }),
+    state: () => ({ ...state, typing: blinker.isHolding() }),
     destroy() {
       enabled = false;
+      blinker.stop();
       if (rafId) {
         if (globalThis.cancelAnimationFrame) globalThis.cancelAnimationFrame(rafId);
         else clearTimeout(rafId);
       }
       field.removeEventListener('focus', onFocus);
       field.removeEventListener('blur', onBlur);
-      field.removeEventListener('input', schedule);
-      field.removeEventListener('keyup', schedule);
-      field.removeEventListener('click', schedule);
+      field.removeEventListener('input', onTyping);
+      field.removeEventListener('keyup', onTyping);
+      field.removeEventListener('click', onTyping);
       field.removeEventListener('scroll', onScroll);
       field.removeEventListener('compositionstart', onCompositionStart);
       field.removeEventListener('compositionend', onCompositionEnd);
