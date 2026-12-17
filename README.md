@@ -12,6 +12,7 @@ UI とロジックを完全に分離し、UI ツリーをネイティブな UI �
 - イベント管理（一意性、未定義ハンドラ検出、Wren 実行エラー報告、画面切替・埋め込み破棄時の解除）
 - Web Renderer（DOM 生成、部分更新、**全画面ウィンドウ**、**Material 3 Expressive**、**アプリ内モーダルダイアログ**）
 - **ブランドカラー 1 色から派生する配色**（`#449966` が既定。`manifest.json` / `<window primary>` で変更）
+- **スクワークル（連続カーブ角丸）**: Figma の corner smoothing / iOS の連続カーブ（1 コーナー 3 本の 3 次ベジェ）を `renderer/web/squircle.js` に移植し、**塗りを持つ全サーフェス**（カード・ボタン・チップ・バッジ・リスト・アコーディオン・ツールバー・入力欄・プルダウン・メニュー・ダイアログ・シート・サイドバー・トースト・チャットバブル・FAB・画像）を `clip-path: path(...)` で切り抜きます。寸法は `ResizeObserver` で実測して再計算し、影は `filter: drop-shadow()` で**スクワークルの輪郭に沿った柔らかい影**として描きます（Chrome / Safari 対応）
 - **画面遷移モード 3 種**（`smooth` = 押した要素の中心・長辺スケール＋クロップから全画面へ、背景は `scale(0.94)` ＋暗転、戻りは同じタイムラインで逆再生＆スクロール位置復元、`fullscreen` = 新画面は右端から左 50% クロップ解除、旧画面は左へ 50vw スライド＋暗転、`instant` = 即時。戻るときもモードを維持）
 - **リソースベースの多言語対応**（`manifest.json` の `locales` / `defaultLocale`、言語別 JSON、UI の `@string/key`、Wren の `I18n.locale` / `I18n.setLocale` / `I18n.t` / `I18n.has`、ブラウザ言語の自動選択とライブ切替）
 - **ボトムシート**、**ボトムナビゲーションバー**、**ツールバー**、**チャットバブル**、**並び替え可能リスト**、**不揃いボタングループ**、**スナックバー / トースト**（アクション付き）、**0f8 アイコン 100 種のローカル同梱**
@@ -110,6 +111,7 @@ core/                   # プラットフォーム非依存 JS コア（DOM 非�
 renderer/web/
   web-renderer.js       # DOM 生成・部分更新・独自ダイアログ・トースト・各ウィジェット
   theme.js              # ブランドカラーから Material 3 のトーンを導出（純粋関数）
+  squircle.js           # スクワークル（連続カーブ角丸）のパス生成と、全サーフェスの clip-path 適用
   motion.js             # Web Animations API による遷移・クロップ・展開・フェード
   caret.js              # caret="smooth" の光学カーソル（ミラー計測、入力中は点滅停止、IME 中は無効化）
   web-platform.js       # ブラウザ実装のプラットフォームサービス（Clipboard / Download / Device / Location / Notification、遷移フック付き）
@@ -229,8 +231,59 @@ tools/sync-icons.mjs    # 0f8 icons.css から core/icons.js と web/icons.css �
 - 画面単位で変えたいときは `<window primary="#3A6DF0">` を書きます。この画面のトーンだけが切り替わり、他の画面は `theme.primary` のままです。
 - 導出されるトークン: `primary` / `on-primary` / `primary-hover` / `primary-container` / `on-primary-container` / `surface` / `surface-container-*` / `background` / `on-surface` / `on-surface-variant` / `outline` / `outline-variant` / `error` など。CSS 変数（`--mb-*`）として要素に適用されます。
 - **Primary は主役にだけ使います**：塗りのボタン、選択中のタブ、チェック済みのコントロール、FAB、フォーカスリング。補助的な操作は `variant="tonal"` を中心に使い（Example 全体で tonal を多用し、`outlined` は使っていません）、補助テキスト・アイコンは無彩色（`#5F5F5F` / `#6E6E6E`）のままにします。
-- 角丸は M3 と M2 の中間（カード 20px、リスト / アコーディオン / ツールバー 16px、**メニュー 20px**、ダイアログ / シート 24px、ボタン・チップはピル）。入力欄とプルダウンは **Material 2 風**の塗り＋下線（角丸 4px・下端 1px、フォーカスで下線が Primary に）。**ピル角丸は「長辺 / 2」を上限**にし（`radiusCap()`）、`999px` のような過大な計算値がモーフィングの補間に使われないようにしています。
-- 枠線は最小限です。カード・リスト・アコーディオン・メニュー・ツールバーは**外枠を持たず**、サーフェス色の差・影・余白で整理します（行間のヘアラインだけ残します）。カードの影は `--mb-shadow-card`（広くて薄い 2 層、α 0.04 / 0.025）に抑えます。チャットバブルは影なし。グラデーションやガラス風の装飾、リップルは使いません。
+- 角丸は M3 と M2 の中間（カード 20px、リスト / アコーディオン / ツールバー 16px、**メニュー 20px**、ダイアログ / シート 24px、ボタン・チップはピル）。入力欄とプルダウンは **Material 2 風**の塗り＋下線（角丸 4px・下端 1px、フォーカスで下線が Primary に）。**ピル角丸は「長辺 / 2」を上限**にし（`radiusCap()`）、`999px` のような過大な計算値がモーフィングの補間に使われないようにしています。**この角丸は丸い 1/4 円ではなく、下記「スクワークル」の連続カーブで描かれます。**
+- 枠線は最小限です。カード・リスト・アコーディオン・メニュー・ツールバーは**外枠を持たず**、サーフェス色の差・影・余白で整理します（行間のヘアラインだけ残します）。カードの影は `--mb-drop-card`（広くて薄い 2 層、α 0.04 / 0.025）に抑えます。チャットバブルは影なし。グラデーションやガラス風の装飾、リップルは使いません。
+
+## スクワークル（連続カーブの角丸）
+
+角丸は単純な 1/4 円ではありません。**Figma の corner smoothing / iOS の連続カーブ**で、1 コーナーは 3 本の 3 次ベジェでできており、辺から角へ曲率が連続的に立ち上がるため、直線と円弧のつなぎ目にできる「折れ」が消えます。実装は `renderer/web/squircle.js` の純粋関数で、要素の実寸 `w`, `h` と基本半径 `cornerRadius` からパスを組み立てます。
+
+```text
+r   = min(cornerRadius, w / 2, h / 2)
+lx  = min(w / 2, 1.528665 * r)        ly  = min(h / 2, 1.528665 * r)
+cx3 = 0.63148 * r   cx4 = 0.37282 * r   cx5 = 0.16905 * r   cx6 = 0.07491 * r   (cy3..cy6 も同じ)
+d1x = 0.04 * r + 0.75697 * (lx - r)   d2x = 0.18 * r + 0.90847 * (lx - r)
+d1y = 0.04 * r + 0.75697 * (ly - r)   d2y = 0.18 * r + 0.90847 * (ly - r)
+```
+
+1 コーナーは、水平の辺から垂直の辺へ向かって次の 3 本です（時計回りに 4 辺＋4 コーナーを `M` / `L` / `C` / `Z` で結ぶ）:
+
+```text
+M (lx, 0)
+C (lx - d1x, 0)  (lx - d2x, 0)  (cx6, cy3)
+C (cx5, cy4)     (cx4, cy5)     (cx3, cy6)
+C (0, ly - d2y)  (0, ly - d1y)  (0, ly)
+```
+
+### 適用範囲と半径
+
+半径は新しい値を決めず、**その要素の computed `border-radius`** をそのまま使います（デザイントークンが唯一の出所）。上端だけ 4px の入力欄、下辺が直角のシート、送信側だけ 4px のチャットバブルも、CSS の指定どおりに切り抜かれます。
+
+| 対象 | 半径 | 影 |
+|---|---|---|
+| カード / 埋め込みウィンドウ | 20px | drop-shadow（カード専用の薄い 2 層） |
+| リスト / アコーディオン / ツールバー / トースト / エラートースト | 16px | drop-shadow |
+| メニュー | 20px | drop-shadow（elevation 4） |
+| ダイアログ / ボトムシート（上端） | 24px | drop-shadow（elevation 4） |
+| サイドバー（右側） | 20px | 開いたときだけ drop-shadow |
+| ボタン / チップ / バッジ / FAB / FAB アクション | ピル（長辺 / 2 上限） | 塗りボタン・elevated・FAB のみ drop-shadow |
+| 入力欄 / プルダウン | 上端 4px | —（下線は box-shadow のまま） |
+| チャットバブル | 16px（送信側は下端だけ 4px） | なし |
+| 画像 | 16px（カード内はカードの形に沿う） | — |
+| チェックボックス枠 / スイッチのトラック / タブ・下部ナビのインジケータ | 6px / ピル | — |
+
+透明な容器（`column` / `row` / `scroll` / `tab` / `bottom-nav-item` / テキストボタンなど）は**あえて切り抜きません**。塗りがないので見た目は変わらず、フォーカスリングや子要素の影を切るだけになるためです。
+
+### 仕組み
+
+- `WebRenderer` はマウント直後に `SquircleClipper` を接続し、1 フレーム目から正しい形で描きます。寸法は共有の `ResizeObserver`（border-box）で測り、**読み取りを全部済ませてから書き込む**のでレイアウトは 1 回で済みます。
+- メニュー・ダイアログ・トーストは `<body>` にポータルされ、DOM API は実行時に要素を増やすため、`MutationObserver`（`childList` + `subtree`）が後から現れたサブツリーにも同じ処理をします。形は実寸から作るので、テキスト変更・ウィンドウリサイズ・show/hide の高さアニメーション中も追従します。
+- **影**: `clip-path` は `box-shadow` も一緒に切り落とすため、影を持つサーフェスは同じ 2 層の影を `filter: drop-shadow()` で描きます。フィルタはクリップ後の形にかかるので、影もスクワークルの輪郭に沿います（`--mb-drop-1` 〜 `--mb-drop-4` / `--mb-drop-card`）。**内側の影（outlined ボタン・チップの 1px リング、入力欄の下線、フォーカス下線）は box-shadow のまま**で、クリップの内側なので欠けません。
+- **フォーカスリング**: `clip-path` は要素の外側に描かれる `outline` を消してしまうため、切り抜くコントロールのフォーカスリングだけ `outline-offset: -3px`（形状のすぐ内側）に移しています。色・太さはそのままです。
+- **遷移との共存**: 画面遷移は `.mb-window` の `clip-path`（`inset(...)`）と `transform` で動くので、子サーフェスの `path()` とは競合しません。ダイアログの開閉は自身の `clip-path` を一時的にアニメーションで上書きしますが、終了時にそのアニメーションを `cancel()` するため、次のフレームからはスクワークルに戻ります。遷移元の角丸は computed `border-radius` から取るので、モーフィングの開始半径も従来どおりです。
+- **対応ブラウザ**: `clip-path: path()` は Chrome / Edge / Firefox / Safari 13.1+ で使えます（必要なら `-webkit-clip-path` にも同じ値を入れます）。非対応環境では `border-radius` だけが残り、従来の角丸として表示されます。
+
+![スクワークルのカードとボタン](docs/screenshots/components.png)
 
 ## モーション
 
@@ -623,7 +676,7 @@ class App {
 ## 品質・テスト
 
 ```sh
-node --test tests/*.test.mjs      # Web: 単体テスト（180 件）
+node --test tests/*.test.mjs      # Web: 単体テスト（194 件）
 cd android && ./gradlew testDebugUnitTest   # Android: JVM 単体テスト（46 件）
 cd android && ./gradlew :app:assembleDebug  # Android: デバッグ APK
 python3 tests/e2e/browser_check.py  # ブラウザ E2E（要 Playwright + Chromium、任意）
@@ -631,7 +684,7 @@ python3 tests/e2e/browser_check.py  # ブラウザ E2E（要 Playwright + Chromi
 
 `tests/e2e/browser_check.py` は Node サーバーを自分で起動し、全 Example を Chromium headless で確認して `docs/screenshots/` にスクリーンショットを保存します。環境変数 `NODE_BIN`、`CHROME_EXECUTABLE`、`LD_LIBRARY_PATH` で実行環境を指定できます（`SKIP_PUBLIC_HTTP=1` で公開 API 通信を省略）。
 
-- 単体テスト: **180/180 パス**（Node 22.20.0）
+- 単体テスト: **194/194 パス**（Node 22.20.0）
   - `parser.test.mjs` — 正常解析、終了タグ不一致、未閉鎖、属性構文、エンティティ、コメント、構造エラー
   - `validator.test.mjs` — 未定義コンポーネント/属性、属性値、id 重複、ルート/子規則、全新コンポーネントの検証
   - `state.test.mjs` — 定義/取得/更新、通知の抑制、購読解除、未定義・型不一致エラー
@@ -643,6 +696,7 @@ python3 tests/e2e/browser_check.py  # ブラウザ E2E（要 Playwright + Chromi
   - `http.test.mjs` — `HTTP.get` の非同期成功/エラーコールバック、エラー報告、ハンドラ/URL 検証、破棄後の無視
   - `expressive.test.mjs` — **新コンポーネントの検証**（親子規則・必須属性・`to`/`toggle`/`panel`/`primary`/`back`/`variant`/`open`）、`theme` の manifest 検証、初期状態、サイドバーのトグルと bound state、アコーディオンの開閉と `on-change`、`list-item`/`button` からの遷移と `UI.back`、タブの値と `on-change`、存在しない toggle 先・遷移先のエラー報告、expressive / brand-theme Example の起動と操作
   - `theme.test.mjs` — **ブランドカラー**のパース・トーン導出・別 primary での配色差・コントラスト・CSS 変数の網羅
+  - `squircle.test.mjs` — **スクワークル**（14 件）: 仕様の定数一致、`r` / `lx` / `ly` / `d1` / `d2` の計算と半分の辺でのクランプ、公開されている制御点表との一致、4 辺＋4 コーナー×3 本の 3 次ベジェ・時計回り・`Z` 終端、全座標が要素の矩形内、x / y 両方向の対称性、`r = 短辺/2` で 3 次ベジェ近似の円弧（45° の点が `r(1 - 1/√2)`）に一致すること、角ごとの半径（上端だけ・1 コーナーだけ 4px）、ピル、`w = 0` / `h = 0` / `NaN` / `r = 0` の退化、出力精度
   - `kit.test.mjs` — **大型拡張の検証**（24 件）: 同梱 0f8 アイコンの名前検査、`<icon>` / `icon=` の未知名エラー、**`radius` 属性の拒否**、`button size` トークン、`transition` 属性と manifest の検証、`bottom-nav` の重複 value と親子規則、`chat-bubble` の `side`、`caret` の列挙値、並び替えの行キー、`bottom-sheet` の真偽値強制と `on-change`、並び替えリストの `bind`/`on-change`、ボトムナビの選択、`UI.toast` のアクションラベルと実行・未知ハンドラの報告、`UI.alert`、`Storage`（キー正規化・名前空間分離・壊れた値・容量超過・Wren からの永続化と再起動後の復元・エラーの構造化）
   - `i18n.test.mjs` — **多言語対応**（10 件）: manifest の `defaultLocale` / `locales` 検証、ロケールタグ正規化・`@string/key` 展開、`detectLocale`（完全一致→基本言語→既定→先頭）、`I18nCatalog` のフォールバックと未知ロケール拒否、リソース検証、実行時の自動選択・文言/属性の展開、Wren `I18n.locale` / `I18n.t` / `I18n.has` / `I18n.setLocale`、セレクト連動、欠落/不正リソースのエラーコード、kit の英語/日本語リソースとライブ切替
   - `transitions.test.mjs` — **履歴とモード維持**（3 件）: 前進時に使った遷移モードとスクロール位置を履歴エントリに記録し、戻り時に同じモード（`fullscreen` / `instant`）とスクロール位置で復元すること、失敗した戻りでは履歴とスクロールスナップショットを失わないこと
@@ -654,6 +708,7 @@ python3 tests/e2e/browser_check.py  # ブラウザ E2E（要 Playwright + Chromi
   - Counter: 部分更新で DOM ノードが差し替わらない、入力同期、テキスト変更時のフェード
   - Showcase: show/hide（高さアニメーション）、独自ダイアログ（`window.alert` は一度も呼ばれない、OK / Enter / Escape）、画面遷移と状態保持、ロゴ読み込み
   - Components: 全コンポーネントの存在と操作（入力・on-change、チップ/バッジ、独自チェックボックス、スイッチ、ラジオ、**独自プルダウン**（ネイティブ `<select>` が存在しないこと・メニュー項目・マウス/キーボード選択）、スライダー、進捗バー/不確定スピナー、show/hide、グリッド 3 列、フレーム重ね、スクロール、区切り線）
+  - **スクワークル**: カード・ボタン・チップ・バッジが `path("M …")` でクリップされ、先頭の制御点が「1.528665 × 実効半径」（半分の辺を上限）に一致し、全座標が実寸の矩形に収まること。ピルの実効半径が 24px で保たれること、入力欄が 4px のままであること、**影は `filter: drop-shadow()` になり `box-shadow` は none**（チップの内側リングは box-shadow のまま）であること、開いたメニュー・ダイアログ（インラインの `path()` と drop-shadow）・ボトムシート・チャットバブル（送信側と受信側で 4px のコーナーが逆側）・**DOM API で実行時に作ったボタン**にも付いていること
   - Dialog: 独自モーダルのタイトル/本文、連続アラートのキュー（Enter / Escape）
   - Navigation & embed: 埋め込みウィンドウ、共有状態の双方向同期、履歴（main→details→settings→details→main）、戻った後の再構築と状態保持、破棄した旧埋め込みボタンのリスナー解除
   - HTTP time: ローカル `/api/time` と公開 API `clockoftheworld.com` から取得して表示。**読み込み中はカードの上に横長の不確定ループ（`variant="linear"`）が表示され、完了で非表示**になること（fetch を遅延させて中間状態を実測）

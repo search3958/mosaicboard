@@ -261,7 +261,7 @@ class HTTP {
 | `column` / `row` | `div.mb-column` / `div.mb-row` | flex 縦/横、`spacing` → `gap`、`padding` → `padding` |
 | `scroll` | `div.mb-scroll` | flex 縦、`overflow: auto`。画面直下（`.mb-window-content > .mb-scroll`）のときは `padding: 0 !important` で window content の余白（20px/8px/40px）と二重にしない（カード内などの子スクロールは固有 padding を維持） |
 | `frame` | `div.mb-frame` | CSS grid で全子を同じセル（`grid-area: 1 / 1`）に重ねる |
-| `card` | `div.mb-card` | 白サーフェス + 角丸 20px + 柔らかい薄影（`--mb-shadow-card`、α 0.04/0.025）。直下に `image` があると `.mb-card-media`（画像を端まで、残りを `.mb-card-body`） |
+| `card` | `div.mb-card` | 白サーフェス + 角丸 20px + 柔らかい薄影（`--mb-drop-card`、α 0.04/0.025）。直下に `image` があると `.mb-card-media`（画像を端まで、残りを `.mb-card-body`） |
 | `grid` | `div.mb-grid` | `columns` → `grid-template-columns: repeat(N, minmax(0, 1fr))` |
 | `divider` | `div.mb-divider[role=separator]` | 1px の区切り線 |
 | `embed` | `div.mb-embed` 内に埋め込み先の `div.mb-window` | 埋め込みウィンドウは枠・影付きのサブウィンドウ表示 |
@@ -323,7 +323,7 @@ class HTTP {
 
 ## 11. テストと検証結果
 
-- 単体テスト: Node 22 の `node --test tests/*.test.mjs`、**180 件すべてパス**（新規 `platform.test.mjs` 15 件、`dom.test.mjs` 15 件を含む）。
+- 単体テスト: Node 22 の `node --test tests/*.test.mjs`、**194 件すべてパス**（新規 `platform.test.mjs` 15 件、`dom.test.mjs` 15 件、`squircle.test.mjs` 14 件を含む）。
   - `parser.test.mjs` — 正常解析、終了タグ不一致、未閉鎖、属性構文、エンティティ、コメント、構造エラー
   - `validator.test.mjs` — 未定義コンポーネント/属性、属性値、id 重複、ルート/子規則
   - `state.test.mjs` — 定義/取得/更新、通知の抑制、購読解除、未定義・型不一致エラー
@@ -335,6 +335,7 @@ class HTTP {
   - `http.test.mjs` — `UI.back`/`UI.canBack`/`HTTP.get` の Wren 転送、1 引数コールバック、非同期成功（ローカル HTTP サーバー）、404/ネットワークエラーの `onError`、`onError` なしの `HTTP_ERROR` 報告、コールバック内エラーと `UI.navigate`、ハンドラ/スキーム検証、相対 URL 解決、`dispose` 後の無視、http-time Example の本番形式（整形 JSON）・ローカル形式パース
   - `expressive.test.mjs` — 新コンポーネント 11 種の検証（親子規則・必須属性・`to`/`toggle`/`panel`/`primary`/`back`/`variant`/`open` の値検証 18 ケース）、`theme` の manifest 検証、初期状態（アコーディオン折りたたみ・サイドバー閉・タブ先頭）、`toggle` による bound state の開閉と `on-change`、アコーディオン開閉と `UI.set` の真偽値、`list-item`/`button` の `to` 遷移と `UI.back`、タブの値更新、存在しない toggle 先・遷移先のエラー報告、expressive / brand-theme Example の起動と操作
   - `theme.test.mjs` — ブランドカラーのパース（`#RGB`/`#RRGGBB`）、トーン導出（コンテナ・背景・グレー）、別 primary での配色差とコントラスト、CSS 変数の網羅、`mix` の境界
+  - `squircle.test.mjs`（14 件） — 数式の定数一致、`r` / `lx` / `ly` / `d1` / `d2` の計算とクランプ、公開制御点表との一致（左上コーナーの 3 本と単調性）、時計回りの 4 辺＋12 本の 3 次ベジェと `Z`、全座標の矩形内収容、x / y 対称、`r = 短辺/2` での円弧近似、角ごとの半径（上端のみ・1 コーナーのみ 4px）、ピル、退化入力（`w=0` / `h=0` / `NaN` / `r=0`）、出力精度
   - `kit.test.mjs`（24 件） — 同梱アイコン名の検査と未知名エラー、`radius` 属性の拒否、`button size` トークン、`transition` 属性・manifest の検証、`bottom-nav` の重複/親子規則、`chat-bubble side`、`caret` の列挙値、並び替えの行キー、`bottom-sheet` の真偽値強制・`on-change`、並び替えリストの `bind`/`on-change`、ボトムナビ選択、`UI.toast`（ラベル生成・実行・未知ハンドラ）、`UI.alert`、`Storage`（正規化・名前空間分離・壊れた値・容量超過・Wren からの永続化と再起動後の復元・構造化エラー）
   - `i18n.test.mjs`（10 件） — manifest の `defaultLocale`/`locales`、`@string/key` 展開、`detectLocale`、`I18nCatalog` のフォールバック・未知ロケール、リソース検証、実行時の自動選択と Wren `I18n` API、セレクト連動、エラーコード、kit の英語/日本語とライブ切替
   - `transitions.test.mjs`（3 件） — 前進時の遷移モードとスクロール位置の履歴記録、戻り時のモード（fullscreen/instant）再現とスクロール復元、失敗した戻りでの履歴維持
@@ -356,6 +357,7 @@ class HTTP {
   - Kit: ツールバー / ボタングループ / アイコン / ボトムナビ / ボトムシート / チャットバブル / 並び替えリストの描画、アイコンがローカル CSS の mask で描かれ CDN を参照しないこと、ボタンサイズの高さ階段（32/40/48/56/64px）・`aria-pressed`・`disabled`・アイコンオンリーボタンの `aria-label`、ボトムナビがウィンドウ下端に固定されること、チャットの左右寄せと時刻および**バブルの色（受信 = Primary Container / 送信 = Primary・影なし）**、数値カウンタの上下方向フェードとゴースト除去、ドラッグ／`Alt+↑↓` の並び替えと `bind`/`on-change`、ボトムシートのスライド・スクリム・Escape・外側タップ・`inert`・開閉イージング、トーストの拡大＋ブラー・アクション実行・自動消滅、`Storage` の保存→リロード復元とキー名前空間、**smooth アラートの移動＋長辺スケール＋クロップ・背後画面が縮小しないこと・内容の同時開始**、**ダイアログを OK / Enter / Escape / スクリムで閉じた後にトリガーの文字が `opacity 1` / `filter: none` で残ること**、fullscreen の `translateX(50%)`＋左半分クロップと旧画面の `translateX(-50%)` スライド、**戻りでの fullscreen / instant 維持**、**ヘッダー戻る／UI.back のスクロール位置復元**、`caret="smooth"` の追従と IME 中のフォールバック、**入力中は `animation: none` で点滅が止まり、1000ms 後に `mb-caret-blink` へ戻ること**
   - 遷移の詳細（E2E 追加分）: smooth の**背後のブラーなし（`backdrop: none`）・旧画面の `scale(1)→scale(0.94)`・新画面の `translate(dx,dy) scale(s)`（長辺比）＋ローカルクロップの幾何一致・内容アニメーションの delay 0 / 同一 startTime**、戻り時の**子縮小・背景復帰（0.94→1）・スクリム・内容ブラーの同一 duration/easing/startTime**、ヘッダー戻る／`UI.back()` の**スクロール位置復元**、fullscreen の旧画面 `translateX(-50%)`、**戻りでの fullscreen / instant モード維持**、smooth アラートの**移動＋拡大（scale < 0.8）・背後画面が縮小しないこと**、**Material 2 風プルダウンの角丸 20px / shadow / 外枠余白 0 / 項目 48px・角丸 0 / メニュー幅＝項目幅 / 全幅ホバー / 選択色なし・チェックのみ**、カード内スクロールの padding 保持と画面直下スクロールの二重余白解消、スネークスピナー（SVG・`stroke-dasharray`・`border 0px`）、チャットバブルとカードの影、tonal 多用（outlined 0）、**ja-JP ロケール自動選択と kit ライブ切替**
   - Platform & DOM（E2E 追加分）: 実ブラウザのクリップボード（`navigator.clipboard.readText()` で内容一致、ペーストで textarea に反映）、Download の `expect_download`（`../../evil:name?.txt` → `evil_name_.txt`、本文一致、相対 URL の `downloaded-sample.txt`）、Device の battery / network / info JSON、offline / connectionchange イベント、Location の getter と遷移フック（assign / replace / open（newTab true/false）、相対 URL を current URL 基準で解決、ページ遷移なし）、通知の permission → requestPermission（granted）→ show（`Notification shown`）、動的 DOM の create+append / prepend / insertBefore / replace / remove / clear / setContent / inspect（`data-mb-id` と順序、実際の DOM ノード）、追加ボタンの Material 3 ピル角丸キャップ（長辺 / 2 上限）、setAttr による再構築（`mb-button-elevated`・`disabled`/`aria-disabled`）と removeAttr、再構築後もクリックハンドラが動くこと、setText / getText と DOM ノード同一性、DOM.on の click / input
+  - スクワークル（E2E 追加分）: カード・ボタン・チップ・バッジが `path("M …")` でクリップされ、先頭制御点が `1.528665 × min(半径, 半辺)` に一致し、全座標が実寸の矩形に収まること。ピルが 24px 相当・入力欄が 4px のままであること、影が `filter: drop-shadow()` になり `box-shadow` は none（チップの内側 1px リングは box-shadow のまま）であること、開いたメニュー・ダイアログ（インライン `path()` ＋ drop-shadow・角丸 24px）・チャットバブル（送信側と受信側で 4px のコーナーが逆）・DOM API で実行時に作ったボタンにも付くこと
   - Reduced motion: `reduced_motion='reduce'` のコンテキストでインジケータのアニメーションが 0 件、遷移中クラスが付かず、show/hide が即時に `hidden` になること
   - スクリーンショット: `docs/screenshots/`（`expressive.png`, `expressive-motion.png`, `expressive-controls.png`, `expressive-details.png`, `expressive-accordion.png`, `expressive-sidebar.png`, `expressive-fab.png`, `expressive-select.png`, `brand-theme.png`, `counter.png`, `showcase.png`, `showcase-dialog.png`, `showcase-settings.png`, `components.png`, `components-controls.png`, `dialog.png`, `navigation.png`, `navigation-details.png`, `http-time-local.png`, `http-time.png`, `platform-dom.png`, `platform-dom-dom.png`, `error-parse.png`, `error-handler.png`, `error-runtime.png`）
 - スクリーンショット取得環境: Chromium headless はシステムライブラリ不足のため、Debian trixie の必要ライブラリをワークスペース側に展開して `LD_LIBRARY_PATH` で読み込ませた。リポジトリ本体の動作には関係しない。
@@ -375,9 +377,9 @@ class HTTP {
 
 ### 形・余白
 
-- 角丸: カード 20px、リスト・アコーディオン・ツールバー・トースト 16px、**メニュー 20px（項目は角丸 0 の全幅行）**、ダイアログ・ボトムシート 24px、FAB 本体 16px、ボタン・チップ・バッジ・下部ナビのインジケータはピル（**計算値は長辺 / 2 を上限**）。入力欄とプルダウンは **Material 2 風**の塗り（`surface-container-high`）＋下端 1px の線、角丸は上端のみ 4px。フォーカス時は下線が Primary の 2px 相当になる（`box-shadow: inset 0 -1px 0`）。
+- 角丸: カード 20px、リスト・アコーディオン・ツールバー・トースト 16px、**メニュー 20px（項目は角丸 0 の全幅行）**、ダイアログ・ボトムシート 24px、FAB 本体 16px、ボタン・チップ・バッジ・下部ナビのインジケータはピル（**計算値は長辺 / 2 を上限**）。入力欄とプルダウンは **Material 2 風**の塗り（`surface-container-high`）＋下端 1px の線、角丸は上端のみ 4px。フォーカス時は下線が Primary の 2px 相当になる（`box-shadow: inset 0 -1px 0`）。これらの角丸は丸い 1/4 円ではなく、**`renderer/web/squircle.js` の連続カーブ（スクワークル）**で描く（第 20 節）。
 - 枠線は最小限: カード・リスト・アコーディオン・メニュー・ツールバー・埋め込みウィンドウは外枠を持たず、サーフェス色の差・影・余白で整理する。リストとアコーディオンの行間、入力欄の下線だけをヘアラインとして残す。
-- 影は 4 段階（1〜4）にカード専用の薄い `--mb-shadow-card`（広い 10px ブラーの α 0.04 ＋ 0.025）を加える。主役の面（ダイアログ・シート・トースト・FAB・メニュー）だけが強い影を持ち、グラデーションやガラス表現は使わない。チャットバブルは影を持たない。
+- 影は 4 段階（1〜4）にカード専用の薄い `--mb-drop-card`（広い 10px ブラーの α 0.04 ＋ 0.025）を加える。主役の面（ダイアログ・シート・トースト・FAB・メニュー）だけが強い影を持ち、グラデーションやガラス表現は使わない。チャットバブルは影を持たない。スクワークルのクリップで外側の box-shadow が消えるため、この 4 段階は `--mb-drop-1` 〜 `--mb-drop-4` として `filter: drop-shadow()` でも同じ値を持っている（第 20 節）。
 - チャットバブル: 受信（`received`）は Primary Container ＋ on-primary-container、送信（`sent`）は Primary ＋ on-primary（白）。作者名・時刻もその色に追従する。
 - スネークスピナー: 円形の不確定 `<progress>` は SVG の 2 円（track / arc）で描き、arc は `stroke-dasharray` と `stroke-dashoffset` を伸縮（`mb-spinner-snake`）しつつ全体が回転する。素材の「単純な等速回転」は廃止。横長は `variant="linear"` の左右ループバー（`mb-linear-loop`）。
 - タブは**ホバーで背景を変えない**（アクティブ時のみ Primary の文字色）。押下の手応えは色・スケール・バネで出し、**リップルは全廃**した。
@@ -562,7 +564,51 @@ class HTTP {
 - 動的に追加したボタン等も `_createElement` を通るため、M3 のピル角丸キャップ（長辺 / 2 上限）・`_listen` 登録・`data-mb-*` 属性が自動で付く。E2E で `beforeBtn` の角丸が 999px にならず長辺 / 2 以下であることを確認した。
 - 既知の限界: 属性変更は差分パッチではなく対象 DOM の再構築で反映するため、その要素内の入力フォーカスやスクロール位置はリセットされうる。`setContent` 等で大量の DOM を作り直す場合も同様。`DOM.getAttr` の未設定値は `""`（null との区別なし）。`DOM.children` は id を持つ直下要素のみを JSON 配列で返す（`option` 等 id を持てない子は含まれない）。
 
-## 20. Android 版（Jetpack Compose ホスト）
+## 20. スクワークル（連続カーブ角丸）の設計判断
+
+ユーザーから提示された Figma 風の連続カーブ（`SmoothCornerShape`）の数式を、Web 版の全サーフェスに組み込んだ。Android 版への移植は別タスクなので、ここでは Web の判断だけを残す。
+
+### 数式の解釈
+
+提示された定数（`1.528665` / `0.63148` / `0.37282` / `0.16905` / `0.07491` / `d1 = 0.04 + 0.75697(x)` / `d2 = 0.18 + 0.90847(x)`）は、Apple の `kCACornerCurveContinuous` を逆算した公開値（1.528665, 1.08849296, 0.86840694, 0.63149379, 0.37282383, 0.16905956, 0.07491139）と同じ曲線族で、`d1` / `d2` は「辺に沿った制御点までの距離」を `lx - r` で補間したものになる。実装では提示された式をそのまま使い（`lx = min(w/2, 1.528665r)`、`d1x = 0.04r + 0.75697(lx - r)` など）、コーナーを次の 3 本で描いている。
+
+```text
+M (lx, 0)
+C (lx - d1x, 0) (lx - d2x, 0) (cx6, cy3)
+C (cx5, cy4)    (cx4, cy5)    (cx3, cy6)
+C (0, ly - d2y) (0, ly - d1y) (0, ly)
+```
+
+この並びは公開されている制御点表（左上コーナー、左辺から上辺へ向かう向き）と一致する。単体テスト `squircle.test.mjs` が表との一致・対称性・`r = 短辺/2` での円弧近似（45° の点が `r(1 - 1/√2)`）を検証している。向きの取り違え（`C3`/`C6` と `C4`/`C5` の入れ替え）は実際に一度混入し、対角線上の点が辺側へ飛ぶ不自然な形になったため、表との突き合わせテストを追加した。
+
+### 3 つの実装課題と判断
+
+1. **影が消える** — `clip-path` は要素の描画全体（外側の `box-shadow` を含む）を切り抜く。実験用ページで「clip + box-shadow」が完全に影を失い、「clip + drop-shadow」がクリップ後の形に沿った影を描くことを確認した。そこで影を持つサーフェス（カード・リスト・アコーディオン・塗りボタン・elevated・FAB・メニュー・ダイアログ・シート・サイドバー・トースト・エラートースト）は、同じ 2 層の影を `filter: drop-shadow()` に置き換えた（`--mb-drop-1` 〜 `--mb-drop-4` / `--mb-drop-card`）。値は box-shadow のブラー・α をそのまま移している。**内側の影**（outlined ボタンとチップの 1px リング、入力欄の下線、フォーカス下線）はクリップの内側なので box-shadow のまま残した。
+2. **フォーカスリングが消える** — `outline` はボックス外側に描かれるため、クリップすると完全に消える（プローブで確認: 左右の端の弧だけが残った）。切り抜くコントロールだけ `outline-offset: -3px` に変更し、色と太さはそのまま形状の内側に描く。透明なコントロール（タブ・テキストボタン・下部ナビ項目・ダイアログのボタン）は切り抜かないので従来の外側リングのまま。
+3. **枠線が切れるか** — 仕様書には「切れる場合は同じパスの SVG ストロークを重ねる」とあったが、測定では不要だった。連続カーブは 45° で従来の円弧とほぼ同じ位置（r=24 で 7.00px 対 7.03px）を通り、辺側ではむしろ円弧より外へ張り出す。つまり 1px の内側リングはクリップ領域の内側に完全に残る（4 倍拡大のスクリーンショットでチップ・チェックボックスを目視確認）。SVG オーバーレイは追加していない。
+
+### 適用の仕組み
+
+- `squircle.js` の `SquircleClipper` が `SQUIRCLE_SELECTOR` に一致する要素を実測し、`clip-path: path("…")` をインラインで設定する。半径は**新しい表を持たず、要素の computed `border-radius`**（4 隅それぞれ）を使う。入力欄の上端 4px、シートの上端のみ 24px、チャットバブルの送信側だけ 4px といった既存の指定がそのまま形状になる。
+- 寸法は共有の `ResizeObserver`（`box: 'border-box'`）で測る。`borderBoxSize` はレイアウト寸法なので、画面遷移中に `.mb-window` が `scale()` されていても正しい。`_plan()`（読み取りのみ）→ `_commit()`（書き込みのみ）の 2 段にして、数十個のサーフェスでもレイアウトは 1 回で済むようにした。
+- メニュー・ダイアログ・トーストは `<body>` にポータルされ、`DOM.*` は実行時に要素を増やすので、`MutationObserver`（`childList` + `subtree`）で追加サブツリーにも適用する。削除されたノードは `ResizeObserver` から外して参照を残さない。
+- **透明な容器は対象外**にした（`column` / `row` / `scroll` / `frame` / `tab` / `bottom-nav-item` / テキストボタン / ダイアログのボタン / トーストのアクション）。塗りがなく、切り抜いても見た目は変わらないのに、フォーカスリングと子の影だけを切ってしまうため。
+- 画面遷移は `.mb-window` の `clip-path: inset(...)` と `transform` で動く（子サーフェスとは別要素）ので競合しない。ダイアログの開閉は自身の `clip-path` を WAAPI で一時的に上書きするが、終了時に `cancel()` するので次のフレームからはスクワークルに戻る。遷移の起点半径は `captureOrigin()` が computed `border-radius` から取るため、モーフィングの開始半径は従来どおり（`radiusCap()` で長辺 / 2 上限）。
+
+### 既知の限界
+
+- `clip-path` は子要素の描画も切るため、リスト内でドラッグ中の行の影（`--mb-shadow-3`）はリストの外枠で切れる。行の影はリスト内でしか意味を持たないので許容した。
+- `filter` は `position: fixed` の子孫の包含ブロックを作る。対象サーフェスに固定配置の子はない（メニュー・ダイアログ・トーストはもともと `<body>` 直下）ため問題ないが、今後サーフェス内に固定配置を入れる場合は注意がいる。
+- `clip-path: path()` 非対応のブラウザでは `border-radius` だけが残る（`radius` は消していないので従来の角丸として表示される）。
+- ダイアログ・メニューの開閉アニメーション中は、その要素だけ一時的に `inset()` のクリップになる（意図した動き）。
+
+### テストの変更
+
+- 単体: `tests/squircle.test.mjs`（14 件）を追加。定数・式・制御点表・対称性・退化入力・角ごとの半径・ピルを検証。
+- E2E: カード・ボタン・チップ・バッジの `path()` と先頭制御点（1.528665 × 実効半径）、矩形内に収まること、`box-shadow: none` ＋ `filter: drop-shadow()`、開いたメニュー／ダイアログ／シート、チャットバブルの向き、DOM API で作ったボタンまで確認する項目を追加した。`card_shadow` とプルダウンの `shadow` 検証は、影の出所が box-shadow から filter に変わったので読み替えた。
+- 既存の 2 つの時間依存アサーションを待機に置き換えた（この変更とは独立に、この環境で不安定だったもの）。光学カーソルの `opacity` を 120ms 固定 sleep 後に読む箇所は、110ms のフェードが次のフレームから始まるため取りこぼすことがあり、`opacity === '1'` を待つ形にした。Web 通知の `requestPermission` 結果は、許可自体の反映と 1 tick ずれるため `wait_for_function` にした。どちらも検証内容は変えていない。
+
+## 21. Android 版（Jetpack Compose ホスト）
 
 ### 目的と方針
 

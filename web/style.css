@@ -59,6 +59,19 @@
   --mb-shadow-2: 0 2px 6px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.06);
   --mb-shadow-3: 0 12px 28px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.08);
   --mb-shadow-4: 0 24px 48px rgba(0, 0, 0, 0.2), 0 6px 16px rgba(0, 0, 0, 0.1);
+
+  /* Smooth corners (see renderer/web/squircle.js) clip every painted surface to
+     its continuous-corner outline, and a clip takes an outer box-shadow away
+     with the corner it covers. The surfaces below therefore paint the same
+     shadows as drop-shadows: the filter runs on the clipped result, so the
+     shadow keeps the squircle outline instead of a rounded-rectangle one.
+     Inset rings (outlined buttons, chips, text fields) stay box-shadows: they
+     are painted inside the box, where the clip does not reach. */
+  --mb-drop-1: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.06)) drop-shadow(0 1px 3px rgba(0, 0, 0, 0.04));
+  --mb-drop-card: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.04)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.025));
+  --mb-drop-2: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.08)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.06));
+  --mb-drop-3: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.16)) drop-shadow(0 2px 6px rgba(0, 0, 0, 0.08));
+  --mb-drop-4: drop-shadow(0 24px 48px rgba(0, 0, 0, 0.2)) drop-shadow(0 6px 16px rgba(0, 0, 0, 0.1));
 }
 
 * { box-sizing: border-box; }
@@ -296,7 +309,7 @@ body {
   min-height: 160px;
   border-radius: var(--mb-radius-card);
   background: var(--mb-surface-container-low);
-  box-shadow: var(--mb-shadow-1);
+  filter: var(--mb-drop-1);
   overflow: hidden;
 }
 
@@ -320,7 +333,7 @@ body {
   padding: 20px;
   background: var(--mb-surface);
   border-radius: var(--mb-radius-card);
-  box-shadow: var(--mb-shadow-card);
+  filter: var(--mb-drop-card);
 }
 
 /* Photo card: media bleeds to the edges, body keeps the padding. */
@@ -424,8 +437,8 @@ body {
   padding: 0 24px;
   min-height: 48px;
   cursor: pointer;
-  box-shadow: var(--mb-shadow-1);
-  transition: background-color 160ms var(--mb-ease), box-shadow 160ms var(--mb-ease), transform 120ms var(--mb-ease);
+  filter: var(--mb-drop-1);
+  transition: background-color 160ms var(--mb-ease), filter 160ms var(--mb-ease), transform 120ms var(--mb-ease);
 }
 
 .mb-column > .mb-button,
@@ -433,10 +446,13 @@ body {
 .mb-column > .mb-button-icon { align-self: flex-start; }
 
 .mb-button .mb-symbol { font-size: 1.15em; }
-.mb-button:hover { background: var(--mb-primary-hover); box-shadow: var(--mb-shadow-2); }
+.mb-button:hover { background: var(--mb-primary-hover); filter: var(--mb-drop-2); }
 .mb-button:active { background: var(--mb-primary-active); transform: scale(0.985); }
-.mb-button:focus-visible { outline: 3px solid var(--mb-primary-tint); outline-offset: 2px; }
-.mb-button[disabled] { opacity: 0.38; box-shadow: none; cursor: default; }
+/* The smooth-corner clip owns the outline of the button, so its focus ring is
+   drawn just inside the shape instead of outside it (a clip would erase an
+   outer ring completely). */
+.mb-button:focus-visible { outline: 3px solid var(--mb-primary-tint); outline-offset: -3px; }
+.mb-button[disabled] { opacity: 0.38; filter: none; cursor: default; }
 .mb-button[disabled]:active { transform: none; }
 
 /* Expressive size ladder: xs / s / m / l / xl, all pill-shaped. */
@@ -457,34 +473,35 @@ body {
 .mb-button-tonal {
   background: var(--mb-primary-container);
   color: var(--mb-on-primary-container);
-  box-shadow: none;
+  filter: none;
 }
-.mb-button-tonal:hover { background: var(--mb-primary-tint); box-shadow: none; }
+.mb-button-tonal:hover { background: var(--mb-primary-tint); filter: none; }
 .mb-button-tonal:active { background: var(--mb-primary-tint); }
 
 .mb-button-outlined {
   background: transparent;
   color: var(--mb-primary);
+  filter: none;
   box-shadow: inset 0 0 0 1px var(--mb-outline);
 }
-.mb-button-outlined:hover { background: var(--mb-surface-container-high); box-shadow: inset 0 0 0 1px var(--mb-outline); }
+.mb-button-outlined:hover { background: var(--mb-surface-container-high); box-shadow: inset 0 0 0 1px var(--mb-outline); filter: none; }
 .mb-button-outlined:active { background: var(--mb-surface-container); }
 
 .mb-button-text {
   background: transparent;
   color: var(--mb-primary);
   padding: 0 16px;
-  box-shadow: none;
+  filter: none;
 }
-.mb-button-text:hover { background: var(--mb-surface-container-high); box-shadow: none; }
+.mb-button-text:hover { background: var(--mb-surface-container-high); filter: none; }
 .mb-button-text:active { background: var(--mb-surface-container); }
 
 .mb-button-elevated {
   background: var(--mb-surface);
   color: var(--mb-primary);
-  box-shadow: var(--mb-shadow-2);
+  filter: var(--mb-drop-2);
 }
-.mb-button-elevated:hover { background: var(--mb-surface-container-low); box-shadow: var(--mb-shadow-3); }
+.mb-button-elevated:hover { background: var(--mb-surface-container-low); filter: var(--mb-drop-3); }
 
 /* Selected (toggle) state: a tonal fill, never a second colour family. */
 .mb-button.mb-selected {
@@ -517,7 +534,7 @@ body {
 }
 
 .mb-chip:hover { background: var(--mb-surface-container-high); }
-.mb-chip:focus-visible { outline: 3px solid var(--mb-primary-tint); outline-offset: 2px; }
+.mb-chip:focus-visible { outline: 3px solid var(--mb-primary-tint); outline-offset: -3px; }
 .mb-chip.mb-selected {
   background: var(--mb-primary-container);
   color: var(--mb-on-primary-container);
@@ -653,7 +670,7 @@ body {
 
 .mb-checkbox-input:focus-visible ~ .mb-checkbox-box {
   outline: 3px solid var(--mb-primary-tint);
-  outline-offset: 2px;
+  outline-offset: -3px;
 }
 
 .mb-switch-track {
@@ -692,7 +709,7 @@ body {
 
 .mb-switch-input:focus-visible ~ .mb-switch-track {
   outline: 3px solid var(--mb-primary-tint);
-  outline-offset: 2px;
+  outline-offset: -3px;
 }
 
 .mb-radio-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 22px; }
@@ -748,7 +765,7 @@ body {
 
 .mb-select:hover { background: var(--mb-surface-container); }
 .mb-select-open { background: var(--mb-surface-container); box-shadow: inset 0 -1px 0 0 var(--mb-primary); }
-.mb-select:focus-visible { outline: 3px solid var(--mb-primary-tint); outline-offset: 2px; }
+.mb-select:focus-visible { outline: 3px solid var(--mb-primary-tint); outline-offset: -3px; }
 .mb-select-value { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mb-select-chevron {
   color: var(--mb-on-surface-variant);
@@ -769,7 +786,7 @@ body {
   padding: 0;
   border-radius: 20px;
   background: var(--mb-surface);
-  box-shadow: var(--mb-shadow-4);
+  filter: var(--mb-drop-4);
   max-height: 360px;
   overflow-y: auto;
   overflow-x: hidden;
@@ -924,7 +941,7 @@ body {
   flex-direction: column;
   background: var(--mb-surface);
   border-radius: var(--mb-radius-group);
-  box-shadow: var(--mb-shadow-1);
+  filter: var(--mb-drop-1);
   overflow: hidden;
 }
 
@@ -990,7 +1007,7 @@ body {
   flex-direction: column;
   background: var(--mb-surface);
   border-radius: var(--mb-radius-group);
-  box-shadow: var(--mb-shadow-1);
+  filter: var(--mb-drop-1);
   overflow: hidden;
 }
 
@@ -1067,14 +1084,14 @@ body {
   overflow: auto;
   border-radius: 0 var(--mb-radius-card) var(--mb-radius-card) 0;
   background: var(--mb-surface);
-  box-shadow: none;
+  filter: none;
   transform: translateX(-100%);
-  transition: transform 320ms var(--mb-ease-close), box-shadow 220ms var(--mb-ease);
+  transition: transform 320ms var(--mb-ease-close), filter 220ms var(--mb-ease);
 }
 
 .mb-sidebar-open .mb-sidebar-panel {
   transform: translateX(0);
-  box-shadow: var(--mb-shadow-4);
+  filter: var(--mb-drop-4);
   transition-timing-function: var(--mb-ease-emphasized);
 }
 
@@ -1117,15 +1134,15 @@ body {
   padding: 8px 20px 28px;
   background: var(--mb-surface);
   border-radius: var(--mb-radius-dialog) var(--mb-radius-dialog) 0 0;
-  box-shadow: none;
+  filter: none;
   transform: translateY(100%);
-  transition: transform 340ms var(--mb-ease-close), box-shadow 240ms var(--mb-ease);
+  transition: transform 340ms var(--mb-ease-close), filter 240ms var(--mb-ease);
   outline: none;
 }
 
 .mb-sheet-open .mb-sheet-panel {
   transform: translateY(0);
-  box-shadow: var(--mb-shadow-4);
+  filter: var(--mb-drop-4);
   transition-timing-function: var(--mb-ease-emphasized);
 }
 
@@ -1194,12 +1211,12 @@ body {
   font-size: 14px;
   font-weight: 500;
   cursor: pointer;
-  box-shadow: var(--mb-shadow-2);
+  filter: var(--mb-drop-2);
   transition: background-color 150ms var(--mb-ease);
 }
 
 .mb-fab-action:hover { background: var(--mb-surface-container-high); }
-.mb-fab-action:focus-visible { outline: 3px solid var(--mb-primary-tint); outline-offset: 2px; }
+.mb-fab-action:focus-visible { outline: 3px solid var(--mb-primary-tint); outline-offset: -3px; }
 
 .mb-fab {
   appearance: none;
@@ -1218,17 +1235,17 @@ body {
   font-size: 15px;
   font-weight: 600;
   cursor: pointer;
-  box-shadow: var(--mb-shadow-3);
-  transition: background-color 160ms var(--mb-ease), transform 160ms var(--mb-ease), box-shadow 160ms var(--mb-ease);
+  filter: var(--mb-drop-3);
+  transition: background-color 160ms var(--mb-ease), transform 160ms var(--mb-ease), filter 160ms var(--mb-ease);
 }
 
 .mb-fab .mb-symbol { font-size: 24px; }
 .mb-fab-extended { width: auto; padding: 0 22px; }
 .mb-fab .mb-symbol { transition: transform 240ms var(--mb-ease-emphasized), font-size 0s; }
 .mb-fab-open .mb-fab .mb-symbol { transform: rotate(45deg); }
-.mb-fab:hover { background: var(--mb-primary-tint); box-shadow: var(--mb-shadow-4); }
+.mb-fab:hover { background: var(--mb-primary-tint); filter: var(--mb-drop-4); }
 .mb-fab:active { transform: scale(0.96); }
-.mb-fab:focus-visible { outline: 3px solid var(--mb-primary); outline-offset: 3px; }
+.mb-fab:focus-visible { outline: 3px solid var(--mb-primary); outline-offset: -3px; }
 .mb-fab-open .mb-fab { background: var(--mb-primary); color: var(--mb-on-primary); }
 
 /* --- Tabs --- */
@@ -1436,7 +1453,7 @@ body {
   border-radius: var(--mb-radius-dialog);
   background: var(--mb-surface);
   color: var(--mb-on-surface);
-  box-shadow: var(--mb-shadow-4);
+  filter: var(--mb-drop-4);
 }
 
 .mb-dialog-title { margin: 0 0 12px; font-size: 22px; font-weight: 600; line-height: 1.3; }
@@ -1494,7 +1511,7 @@ body {
   border-radius: var(--mb-radius-group);
   background: var(--mb-inverse-surface);
   color: #FFFFFF;
-  box-shadow: var(--mb-shadow-4);
+  filter: var(--mb-drop-4);
   will-change: transform, opacity, filter;
 }
 
@@ -1542,7 +1559,7 @@ body {
   line-height: 1.4;
   white-space: nowrap;
   text-overflow: ellipsis;
-  box-shadow: var(--mb-shadow-3);
+  filter: var(--mb-drop-3);
   animation: none;
   transition: none;
 }
@@ -1554,5 +1571,9 @@ body {
     scroll-behavior: auto !important;
     transition-duration: 1ms !important;
   }
+  /* A smooth-corner clip is recomputed from the box, so it must snap instead of
+     tweening; the rule above gives every property a 1ms transition, which would
+     otherwise turn each re-clip into an animation. */
+  [data-mb-clip] { transition-property: none !important; }
   .mb-caret { animation: none; }
 }

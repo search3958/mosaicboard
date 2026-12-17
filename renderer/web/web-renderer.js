@@ -30,6 +30,7 @@ import {
   stagger,
 } from './motion.js';
 import { attachSmoothCaret } from './caret.js';
+import { SquircleClipper } from './squircle.js';
 
 const DIMENSION_STYLES = {
   width: 'width',
@@ -155,6 +156,9 @@ export class WebRenderer {
     this._buildStack = [];
     this._domEventBindings = new Map();
     this._genericListeners = new Map();
+    // Smooth (squircle) corners: one clipper measures every surface and keeps
+    // its clip-path in step with the layout.
+    this._squircle = null;
   }
 
   /** Transition requested by the element that was just pressed (or null). */
@@ -252,8 +256,10 @@ export class WebRenderer {
         this.container.appendChild(element);
       }
 
-      // Layout is available now: give every pill control its visual radius.
+      // Layout is available now: give every pill control its visual radius and
+      // clip every surface to the smooth-corner outline.
       this._capPillRadii(element);
+      this._applySquircleCorners(element);
       this._listen(globalThis, 'resize', () => this._capPillRadii(this.root));
 
       // Tab panels are declarative: the selected tab shows its panel, the rest
@@ -2033,6 +2039,21 @@ export class WebRenderer {
     for (const el of list) this._capPillRadius(el);
   }
 
+  /**
+   * Clips every painted surface in a subtree to the smooth-corner path.
+   *
+   * Menus, dialogs and toasts are portaled to <body> after mounting, so the
+   * clipper also watches the document for new widgets; calling it here gives the
+   * freshly mounted screen its shape before the first paint.
+   */
+  _applySquircleCorners(root = this.root) {
+    if (!root) return;
+    if (!this._squircle) {
+      this._squircle = new SquircleClipper({ document: this.document, window: globalThis });
+    }
+    this._squircle.attach(root);
+  }
+
   clearOrigin() {
     this._pendingOrigin = null;
   }
@@ -2998,6 +3019,8 @@ export class WebRenderer {
     }
     for (const element of [...this._transient]) this._removeTransient(element);
     this._transient.clear();
+    this._squircle?.detach();
+    this._squircle = null;
     this.root = null;
     this.callbacks = null;
   }

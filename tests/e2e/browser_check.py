@@ -749,11 +749,59 @@ def main():
             # The card shadow is softer/lighter than the old shadow-1 (alpha <= 0.045).
             card_shadow = page.evaluate("""() => {
                 const cs = getComputedStyle(document.querySelector('.mb-card'));
-                return { shadow: cs.boxShadow, alphas: [...cs.boxShadow.matchAll(/rgba\\(0, 0, 0, ([0-9.]+)/g)].map(m => Number(m[1])) };
+                return { shadow: cs.boxShadow, filter: cs.filter };
             }""")
-            assert card_shadow['shadow'] != 'none' and card_shadow['alphas'], card_shadow
+            assert card_shadow['shadow'] == 'none', card_shadow
+            card_shadow['alphas'] = [float(value) for value in re.findall(r'rgba\(0, 0, 0, ([0-9.]+)\)', card_shadow['filter'])]
+            assert 'drop-shadow' in card_shadow['filter'] and card_shadow['alphas'], card_shadow
             assert max(card_shadow['alphas']) <= 0.045, card_shadow
             results['card_shadow'] = card_shadow
+
+            # Smooth corners: every painted surface is clipped to the continuous
+            # corner path, measured from the element's own box. The lead-in along
+            # an edge is 1.528665 x the radius (never more than half the side).
+            squircle = page.evaluate("""() => {
+                const state = (sel) => {
+                    const el = document.querySelector(sel);
+                    if (!el) return null;
+                    const cs = getComputedStyle(el);
+                    const r = el.getBoundingClientRect();
+                    return {
+                        clip: cs.clipPath, filter: cs.filter, shadow: cs.boxShadow,
+                        width: r.width, height: r.height,
+                        radius: parseFloat(cs.borderTopLeftRadius),
+                    };
+                };
+                return { card: state('.mb-card'), button: state('.mb-button'), chip: state('.mb-chip'),
+                         input: state('.mb-input'), badge: state('.mb-badge') };
+            }""")
+            EXTENSION = 1.528665
+            for name in ('card', 'button', 'chip', 'badge'):
+                item = squircle[name]
+                assert item and item['clip'].startswith('path("M '), (name, item)
+                assert ' C ' in item['clip'] and item['clip'].endswith(' Z")'), (name, item)
+                points = [float(value) for value in re.findall(r'-?\d+(?:\.\d+)?', item['clip'])]
+                assert points[0] == 0, (name, points[:4])
+                clamped = min(item['radius'], item['width'] / 2, item['height'] / 2)
+                lead = min(item['height'] / 2, EXTENSION * clamped)
+                assert abs(points[1] - lead) <= 0.01, (name, item['radius'], points[1], lead)
+                xs, ys = points[::2], points[1::2]
+                assert -0.5 <= min(xs) and max(xs) <= item['width'] + 0.5, (name, max(xs), item['width'])
+                assert -0.5 <= min(ys) and max(ys) <= item['height'] + 0.5, (name, max(ys), item['height'])
+                item['points'] = points
+            # Pill controls keep their pill radius; the field keeps its 4px top corners.
+            assert squircle['button']['radius'] >= 24, squircle['button']
+            assert squircle['input']['radius'] == 4, squircle['input']
+            # An outer box-shadow would be erased by the clip, so the shadowed
+            # surfaces carry the same shadow as a drop-shadow instead.
+            assert squircle['card']['shadow'] == 'none' and 'drop-shadow' in squircle['card']['filter'], squircle['card']
+            assert squircle['button']['shadow'] == 'none' and 'drop-shadow' in squircle['button']['filter'], squircle['button']
+            # An inset ring is inside the box, where the clip does not reach.
+            assert 'inset' in squircle['chip']['shadow'] and squircle['chip']['filter'] == 'none', squircle['chip']
+            results['squircle'] = {
+                name: {'radius': item['radius'], 'lead': item.get('points', [None, None])[1], 'clip': item['clip'][:44] + '…'}
+                for name, item in squircle.items() if item
+            }
 
             # No ripple anywhere: the effect was removed from the design system.
             assert page.evaluate("document.querySelectorAll('.mb-ripple').length") == 0
@@ -784,6 +832,18 @@ def main():
             page.wait_for_selector('.mb-dialog')
             assert page.locator('.mb-dialog-title').inner_text() == 'Alert Dialog'
             assert page.locator('.mb-dialog-message').inner_text() == 'Hello from mosaicboard'
+            # The dialog carries the smooth-corner clip (inline, because the entrance
+            # animation drives clip-path while it morphs out of the trigger) and a
+            # drop-shadow, since a clip would erase an outer box-shadow.
+            dialog_surface = page.evaluate("""() => {
+                const el = document.querySelector('.mb-dialog');
+                const cs = getComputedStyle(el);
+                return { clip: el.style.clipPath, computed: cs.clipPath, filter: cs.filter,
+                         shadow: cs.boxShadow, radius: parseFloat(cs.borderTopLeftRadius) };
+            }""")
+            assert dialog_surface['clip'].startswith('path("M '), dialog_surface
+            assert dialog_surface['radius'] == 24, dialog_surface
+            assert 'drop-shadow' in dialog_surface['filter'] and dialog_surface['shadow'] == 'none', dialog_surface
             assert native_dialogs == [], f'browser alert() was used: {native_dialogs}'
             page.wait_for_timeout(250)
             shoot(page, 'dialog.png')
@@ -1319,6 +1379,7 @@ def main():
                              expanded: trigger.getAttribute('aria-expanded'),
                              selected: selected?.querySelector('.mb-menu-label')?.textContent,
                              radius: cs.borderTopLeftRadius, shadow: cs.boxShadow,
+                             clip: cs.clipPath, filter: cs.filter,
                              padding: [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].map(plan),
                              menuW: Math.round(menu.getBoundingClientRect().width),
                              itemW: Math.round(item.getBoundingClientRect().width),
@@ -1333,7 +1394,10 @@ def main():
             assert menu_state['items'] == 4 and menu_state['expanded'] == 'true', menu_state
             assert menu_state['selected'] == 'Most recent', menu_state
             assert px(menu_state['radius']) >= 16, menu_state
-            assert menu_state['shadow'] != 'none', menu_state
+            # The shell is clipped to the smooth-corner path and keeps its soft
+            # shadow through a drop-shadow, which follows that outline.
+            assert menu_state['clip'].startswith('path("M '), menu_state
+            assert 'drop-shadow' in menu_state['filter'] and menu_state['shadow'] == 'none', menu_state
             # The shell has no inset: the rows own their horizontal padding and
             # reach both menu edges (full-width hover / focus rectangle).
             assert menu_state['padding'] == [0, 0, 0, 0], menu_state
@@ -1553,16 +1617,22 @@ def main():
                 const bubble = row.querySelector('.mb-chat-bubble');
                 const cs = getComputedStyle(bubble);
                 return { sent: row.classList.contains('mb-chat-row-sent'),
-                         bg: cs.backgroundColor, color: cs.color, shadow: cs.boxShadow };
+                         bg: cs.backgroundColor, color: cs.color, shadow: cs.boxShadow,
+                         clip: bubble.style.clipPath };
             })""")
             for style in bubble_styles:
                 assert style['shadow'] == 'none', style
+                assert style['clip'].startswith('path("M '), style
                 if style['sent']:
                     assert style['bg'] == 'rgb(68, 153, 102)', style
                     assert style['color'] == 'rgb(255, 255, 255)', style
                 else:
                     assert style['bg'] == 'rgb(218, 235, 224)', style
                     assert style['color'] == 'rgb(26, 58, 39)', style
+            # The 4px corner that points at the sender is on opposite sides.
+            sent_clip = next(item['clip'] for item in bubble_styles if item['sent'])
+            received_clip = next(item['clip'] for item in bubble_styles if not item['sent'])
+            assert sent_clip != received_clip, bubble_styles
             results['chat_bubbles'] = bubble_styles
             # Tonal is the dominant secondary style; outlined is gone from the examples.
             button_styles = page.evaluate("""() => {
@@ -1735,7 +1805,10 @@ def main():
             assert 'transform' in caret_state['transition'], caret_state
             page.locator('[data-mb-id="draft"]').click()
             page.locator('[data-mb-id="draft"]').type('あい')
-            page.wait_for_timeout(120)
+            # The proxy caret fades in over 110ms from its next animation frame;
+            # wait for the fade to land instead of guessing a sleep length.
+            page.wait_for_function(
+                "getComputedStyle(document.querySelector('.mb-caret')).opacity === '1'", timeout=3000)
             caret_pos = page.evaluate(
                 "(() => { const c = document.querySelector('.mb-caret'); return { opacity: getComputedStyle(c).opacity, transform: c.style.transform }; })()")
             assert caret_pos['opacity'] == '1', caret_pos
@@ -2177,7 +2250,10 @@ def main():
             plat_page.locator('[data-mb-id="requestPermissionBtn"]').click()
             plat_page.wait_for_function(
                 "document.querySelector('[data-mb-id=\"permissionText\"]').textContent === 'Permission: granted'", timeout=4000)
-            assert plat_page.locator('[data-mb-id="notifyStatus"]').inner_text() == 'Permission result: granted'
+            # The result lands a tick after the permission itself: wait for it
+            # instead of reading the label the instant the click returns.
+            plat_page.wait_for_function(
+                "document.querySelector('[data-mb-id=\"notifyStatus\"]').textContent === 'Permission result: granted'", timeout=4000)
             plat_page.locator('[data-mb-id="notifyBtn"]').click()
             plat_page.wait_for_function(
                 "document.querySelector('[data-mb-id=\"notifyStatus\"]').textContent === 'Notification shown'", timeout=4000)
@@ -2212,10 +2288,13 @@ def main():
                 const r = el.getBoundingClientRect();
                 const cs = getComputedStyle(el);
                 return { cls: el.className, radius: parseFloat(el.style.borderRadius || cs.borderTopLeftRadius),
+                         clip: el.style.clipPath,
                          height: r.height, width: r.width, text: el.textContent, tag: el.tagName };
             }""")
             assert 'mb-button' in before_style['cls'] and 'mb-button-tonal' in before_style['cls'], before_style
             assert before_style['tag'] == 'BUTTON' and before_style['text'] == 'Before initial', before_style
+            # Widgets built by the DOM API are clipped to the smooth-corner path too.
+            assert before_style['clip'].startswith('path("M '), before_style
             # M3 pill radius is capped at half of the long side for dynamically created buttons too.
             assert 0 < before_style['radius'] <= max(before_style['width'], before_style['height']) / 2 + 1.01, before_style
             assert before_style['radius'] < 999, before_style
