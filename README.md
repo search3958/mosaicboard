@@ -779,7 +779,9 @@ Web 用 `mosaicboard-wren.wasm` は同一ツールチェーンで**バイト単�
 - 動的 DOM の制限: `<embed>` は実行時に追加できません。`DOM.create` / `DOM.createFromXml` のルートは `id` 属性を持てる要素に限られます（`tab` / `option` / `radio` 自体は親コンポーネントの XML 経由で追加）。`DOM.append` にテキストのみは渡せません（`setText` / `setContent`）。`DOM.clear` / `DOM.remove` / `DOM.setContent` は `select` / `tabs` / `radio-group` / `bottom-nav` / `list` など子を 1 つ以上必要とするコンポーネントを空にすると検証エラーになります。リッチテキスト、画像アセットの存在確認は未対応です。
 - 角丸・色・影を UI ファイルから指定する属性はありません（`button radius` などは検証エラー）。デザインシステム側の値（CSS 変数とサイズトークン）で統一する方針です。
 - アニメーションは Web Renderer と Android Renderer の両方で実装しています（画面遷移・ダイアログ・シート・ノブ・チェックパス・show/hide・数値フェード）。`prefers-reduced-motion: reduce` では Web が即時反映になります。
-- 遷移アニメーションの戻り先は新規にマウントされますが、**履歴に記録した `.mb-window-content` と各 `.mb-scroll` のスクロール位置を復元**します（`smooth` / `fullscreen` / `instant` 共通）。ウィンドウ内の各スクロール要素は DOM 順で対応付けています。
+- 遷移アニメーションの戻り先は新規にマウントされますが、**履歴に記録した `.mb-window-content` と各 `.mb-scroll` のスクロール位置を復元**します（`smooth` / `fullscreen` / `instant` 共通）。
+- 遷移のジオメトリはビューポートではなく **アプリのコンテナ（`#app-root`）の矩形**を基準に測ります。コンテナを画面の一部に置いたホスト（52px の固定ヘッダーの下だけにアプリを出す等）でも、拡大・クロップの中心とスケールがずれません。遷移中のウィンドウはコンテナ基準の `position: absolute` です。
+- JS → Wren の戻り値（`UI.get` / `DOM.getText` など）の上限は **1 MiB**（`wren/bridge.c` の `MB_OUT_CAP`）。テキスト編集ツールが入力全体を Wren で処理できます。ウィンドウ内の各スクロール要素は DOM 順で対応付けています。
 - 多言語の文字列リソースはフラットな JSON（key → string）のみで、複数形・補間・RTL・数値/日付フォーマットは未対応です。`@string/key` の展開は UI ツリーのテキストと文字列属性が対象です。
 - `<tab panel="...">` のパネル開閉は Renderer が行うため、同じパネルを Wren の `UI.show` / `UI.hide` と併用しないでください。
 - `sidebar` / `bottom-sheet` / `bottom-nav` / `fab` は `<window>` 直下に置く前提です（`sidebar` と `bottom-sheet` は画面全体のオーバーレイ、`bottom-nav` は下部固定、`fab` は右下固定）。`bottom-sheet` のドラッグで閉じる操作は未実装です（スクリム / Escape / `UI.hide` のみ）。

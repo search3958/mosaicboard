@@ -72,10 +72,28 @@ function onFinish(animation, callback) {
   animation.finished.then(callback).catch(() => {});
 }
 
-function viewport() {
+// The motion geometry is expressed in the coordinates of the box the window
+// lives in, not of the browser viewport: a host page may give the app a smaller
+// area (for example the 52px site header on search3958.github.io). Measuring the
+// container keeps transitions, crops and scales exact inside that area.
+function viewport(host = null) {
+  const box = host && host.parentElement;
+  if (box && typeof box.getBoundingClientRect === 'function') {
+    const rect = box.getBoundingClientRect();
+    if (rect.width >= 1 && rect.height >= 1) {
+      return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+    }
+  }
+  return { x: 0, y: 0, width: globalThis.innerWidth ?? 1024, height: globalThis.innerHeight ?? 768 };
+}
+
+/** Turns a viewport rectangle into the local coordinates of `view`. */
+function toLocal(rect, view) {
   return {
-    width: globalThis.innerWidth ?? 1024,
-    height: globalThis.innerHeight ?? 768,
+    x: (rect?.x ?? 0) - (view?.x ?? 0),
+    y: (rect?.y ?? 0) - (view?.y ?? 0),
+    width: rect?.width ?? 0,
+    height: rect?.height ?? 0,
   };
 }
 
@@ -214,8 +232,8 @@ export function enterScreen(windowEl, { mode = 'smooth', origin = null, scrim = 
     return animation;
   }
 
-  const view = viewport();
-  const rect = origin.rect ?? origin;
+  const view = viewport(windowEl);
+  const rect = toLocal(origin.rect ?? origin, view);
   // The pressed element's radius is capped at half of its long side, so the
   // corner never starts from an over-rounded pill value (999px / 99px).
   const radius = Math.min(radiusCap(origin.radius ?? 20, rect), 28);
@@ -293,7 +311,7 @@ export async function leaveScreen(windowEl, { mode = 'smooth', origin = null, sc
     return;
   }
   windowEl.classList.add('mb-transform-running');
-  const view = viewport();
+  const view = viewport(windowEl);
   let animation;
   if (mode === 'fullscreen') {
     const options = { duration: DURATION.transform, easing: EASING.transition, fill: 'both' };
@@ -311,7 +329,7 @@ export async function leaveScreen(windowEl, { mode = 'smooth', origin = null, sc
       });
     }
   } else if (origin) {
-    const originRect = origin.rect ?? origin;
+    const originRect = toLocal(origin.rect ?? origin, view);
     const geo = smoothGeometry(originRect, view, Math.min(radiusCap(origin.radius ?? 20, originRect), 28));
     // Reverse playback: every layer shares this one timing/easing object so the
     // background recovery is locked to the shrinking screen frame for frame.

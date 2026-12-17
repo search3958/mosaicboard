@@ -188,10 +188,12 @@ body {
   height: 100%;
 }
 
-/* Screen transition layer: the new (or outgoing) screen becomes a fixed
-   rectangle over the container while its clip-path animates. */
+/* Screen transition layer: the new (or outgoing) screen becomes a rectangle
+   filling the app area over the container while its clip-path animates. It is
+   absolute (not fixed) so a host that insets the app area — a 52px site header,
+   for example — keeps the animation inside that area. */
 .mb-window.mb-transform-running {
-  position: fixed;
+  position: absolute;
   left: 0;
   top: 0;
   width: 100%;

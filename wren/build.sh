@@ -39,7 +39,7 @@ mkdir -p "$here/dist"
   -I"$here/vendor/wren/include" -I"$VENDOR" \
   -mexec-model=reactor \
   -Wl,--export-memory \
-  -Wl,--initial-memory=1048576 \
+  -Wl,--initial-memory=4194304 \
   -Wl,--max-memory=16777216 \
   -Wl,-z,stack-size=131072 \
   -Wl,--export=mb_version \

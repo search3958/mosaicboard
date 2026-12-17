@@ -36,7 +36,10 @@ MB_IMPORT2("mb_host_web") extern int mb_host_web(int op,
                                                  const char* e, int e_len,
                                                  char* out, int out_cap);
 
-#define MB_OUT_CAP 32768
+/* Values travelling from JS back into Wren (UI.get, DOM.getText, ...) land in
+   this fixed buffer. 32 KiB was too small for text tools: a CSS / JSON / Markdown
+   editor reads the whole field through UI.get, so the cap is 1 MiB. */
+#define MB_OUT_CAP 1048576
 static char out_buf[MB_OUT_CAP];
 
 static WrenVM* vm = NULL;
