@@ -43,6 +43,11 @@ export class FakeRenderer {
     this.origins = [];
     this.mounted = false;
     this.callbacks = null;
+    this.refreshed = [];
+    this.inserted = [];
+    this.removed = [];
+    this.boundEvents = [];
+    this.textUpdates = [];
   }
 
   mount(tree, callbacks) {
@@ -71,6 +76,16 @@ export class FakeRenderer {
   }
 
   clearOrigin() {}
+
+  refreshElement(node) { this.refreshed.push(node); }
+
+  insertSubtrees(parent, nodes, anchor = null) { this.inserted.push({ parent, nodes, anchor }); }
+
+  removeSubtreeDom(node) { this.removed.push(node); }
+
+  bindEvent(node, type) { this.boundEvents.push([node, type]); }
+
+  updateTextNode(node) { this.textUpdates.push(node); }
 
   showError(error) {
     this.errors.push(error);
@@ -102,7 +117,7 @@ export function createRecordingLogger(level = 'debug') {
  * Builds a runtime backed by an in-memory loader. `files` maps memory paths to
  * file contents; manifestUrl defaults to '/mem/manifest.json'.
  */
-export function createMemoryRuntime(files, { manifestUrl = '/mem/manifest.json', logLevel = 'debug', renderer = null, storageBackend = null, storage = null, preferredLanguages = [] } = {}) {
+export function createMemoryRuntime(files, { manifestUrl = '/mem/manifest.json', logLevel = 'debug', renderer = null, storageBackend = null, storage = null, preferredLanguages = [], platform = null, httpClient = null } = {}) {
   const engine = WrenEngine.fromBytes(WASM_BYTES, {});
   const fakeRenderer = renderer ?? new FakeRenderer();
   const { logger, entries } = createRecordingLogger(logLevel);
@@ -114,6 +129,8 @@ export function createMemoryRuntime(files, { manifestUrl = '/mem/manifest.json',
     storageBackend,
     storage,
     preferredLanguages,
+    platform,
+    httpClient,
   });
   return { runtime, engine, renderer: fakeRenderer, logger, logEntries: entries, manifestUrl };
 }
@@ -129,6 +146,7 @@ export function createExampleRuntime(exampleName, options = {}) {
     engine,
     logger,
     preferredLanguages: options.preferredLanguages ?? [],
+    platform: options.platform ?? null,
   });
   const manifestUrl = examplePath(exampleName, 'manifest.json');
   return { runtime, engine, renderer, logger, logEntries: entries, manifestUrl };

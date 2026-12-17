@@ -1,0 +1,108 @@
+<window title="Platform &amp; DOM">
+  <scroll>
+    <column padding="16" spacing="16">
+
+      <card padding="16" spacing="12">
+        <text size="20">Clipboard</text>
+        <textarea id="clipText" rows="2" placeholder="Text to copy">Hello from mosaicboard</textarea>
+        <row spacing="8">
+          <button id="copyBtn" variant="tonal" on-click="copyText">Copy</button>
+          <button id="pasteBtn" variant="outlined" on-click="pasteText">Paste</button>
+        </row>
+        <text id="clipStatus">Ready</text>
+      </card>
+
+      <card padding="16" spacing="12">
+        <text size="20">Download</text>
+        <input id="downloadName" placeholder="mosaicboard-note.txt"/>
+        <textarea id="downloadContent" rows="2">Saved from mosaicboard</textarea>
+        <row spacing="8">
+          <button id="saveTextBtn" variant="tonal" on-click="saveTextFile">Save text</button>
+          <button id="saveUrlBtn" variant="outlined" on-click="saveSampleUrl">Save sample.txt</button>
+        </row>
+        <text id="downloadStatus">No download yet</text>
+      </card>
+
+      <card padding="16" spacing="12">
+        <text size="20">Device</text>
+        <row spacing="8">
+          <button id="batteryBtn" variant="tonal" on-click="checkBattery">Battery</button>
+          <button id="networkBtn" variant="tonal" on-click="refreshNetwork">Network</button>
+          <button id="infoBtn" variant="tonal" on-click="showInfo">Device info</button>
+          <button id="listenNetworkBtn" variant="outlined" on-click="listenNetwork">Watch network</button>
+        </row>
+        <text id="batteryText">Battery: —</text>
+        <text id="networkText">Network: —</text>
+        <text id="infoText">Info: —</text>
+        <text id="networkEventText">Network changes: not watching</text>
+      </card>
+
+      <card padding="16" spacing="12">
+        <text size="20">Location</text>
+        <text id="locHref">href: —</text>
+        <text id="locPath">pathname: —</text>
+        <text id="locSearch">search: —</text>
+        <text id="locHash">hash: —</text>
+        <row spacing="8">
+          <button id="refreshLocationBtn" variant="outlined" on-click="refreshLocation">Refresh</button>
+        </row>
+        <input id="locationTarget" placeholder="https://example.com/mosaicboard"/>
+        <row spacing="8">
+          <button id="assignBtn" variant="tonal" on-click="assignLocation">assign</button>
+          <button id="replaceBtn" variant="tonal" on-click="replaceLocation">replace</button>
+          <button id="openTabBtn" variant="outlined" on-click="openLocationTab">open (new tab)</button>
+          <button id="openSameBtn" variant="outlined" on-click="openLocationSame">open (same tab)</button>
+        </row>
+        <text id="locationStatus">No navigation yet</text>
+      </card>
+
+      <card padding="16" spacing="12">
+        <text size="20">Web Notifications</text>
+        <text id="permissionText">Permission: ?</text>
+        <row spacing="8">
+          <button id="permissionBtn" variant="outlined" on-click="readPermission">Permission</button>
+          <button id="requestPermissionBtn" variant="tonal" on-click="requestNotifyPermission">Request permission</button>
+          <button id="notifyBtn" variant="tonal" on-click="showNotification">Show notification</button>
+        </row>
+        <text id="notifyStatus">No notification yet</text>
+      </card>
+
+      <card padding="16" spacing="12">
+        <text size="20">Dynamic DOM</text>
+        <column id="dynamicArea" spacing="8">
+          <text id="initialItem">Initial item (static)</text>
+        </column>
+        <text id="treeInfo">DOM ready</text>
+        <row spacing="8">
+          <button id="createBtn" variant="tonal" on-click="createThenAppend">create + append</button>
+          <button id="prependBtn" variant="tonal" on-click="prependItem">prepend</button>
+          <button id="insertBeforeBtn" variant="tonal" on-click="insertBeforeInitial">insertBefore</button>
+        </row>
+        <row spacing="8">
+          <button id="domReplaceBtn" variant="tonal" on-click="replacePrepended">replace</button>
+          <button id="removeBtn" variant="tonal" on-click="removeCreated">remove</button>
+          <button id="clearBtn" variant="outlined" on-click="clearDynamic">clear</button>
+          <button id="setContentBtn" variant="tonal" on-click="setDynamicContent">setContent</button>
+          <button id="inspectBtn" variant="outlined" on-click="inspectTree">inspect</button>
+        </row>
+        <space height="4"/>
+        <row spacing="8">
+          <button id="styleBtn" variant="tonal" on-click="dynOnClick">Style button</button>
+          <button id="setAttrBtn" variant="outlined" on-click="changeStyle">setAttr variant/disabled</button>
+          <button id="removeAttrBtn" variant="outlined" on-click="removeDisabled">removeAttr disabled</button>
+        </row>
+        <text id="attrInfo">attr: —</text>
+        <row spacing="8">
+          <text id="editableText">Editable text</text>
+          <button id="textBtn" variant="outlined" on-click="changeText">setText / getText</button>
+        </row>
+        <text id="textInfo">text: —</text>
+        <row spacing="8">
+          <button id="addEventBtn" variant="tonal" on-click="appendDynamicEventWidgets">append + DOM.on</button>
+          <text id="dynEventStatus">No dynamic event yet</text>
+        </row>
+      </card>
+
+    </column>
+  </scroll>
+</window>

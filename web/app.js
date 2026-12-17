@@ -7,6 +7,7 @@ import { createFetchLoader } from '../core/loader.js';
 import { WrenEngine } from '../core/wren-engine.js';
 import { MosaicRuntime } from '../core/runtime.js';
 import { WebRenderer } from '../renderer/web/web-renderer.js';
+import { createWebPlatform } from '../renderer/web/web-platform.js';
 
 const DEFAULT_APP = '../examples/counter/manifest.json';
 const params = new URLSearchParams(window.location.search);
@@ -18,6 +19,7 @@ const container = document.getElementById('app-root');
 const logger = new Logger({ level: 'info', scope: 'mosaicboard' });
 const loader = createFetchLoader();
 const renderer = new WebRenderer({ container });
+const platform = createWebPlatform();
 let engine = null;
 let runtime = null;
 
@@ -68,14 +70,14 @@ async function main() {
     engine = await WrenEngine.load(wasmUrl, {
       onOutput: (line) => logger.info(`System.print: ${line}`),
     });
-    runtime = new MosaicRuntime({ loader, renderer, engine, logger });
+    runtime = new MosaicRuntime({ loader, renderer, engine, logger, platform });
     await runtime.start(appUrl);
-    window.mosaicboard = { runtime, renderer, engine, logger, appUrl };
+    window.mosaicboard = { runtime, renderer, engine, logger, platform, appUrl };
   } catch (error) {
     logger.error(error?.format ? error.format() : String(error?.stack ?? error));
     if (renderer && typeof renderer.showError === 'function') renderer.showError(error);
     else showFatal(error);
-    window.mosaicboard = { runtime, renderer, engine, logger, appUrl, fatalError: error };
+    window.mosaicboard = { runtime, renderer, engine, logger, platform, appUrl, fatalError: error };
   }
 }
 

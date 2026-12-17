@@ -139,6 +139,27 @@ class UiParser {
     return root;
   }
 
+  parseFragment() {
+    const nodes = [];
+    for (;;) {
+      this.skipWhitespaceAndComments();
+      if (this.eof()) break;
+      if (this.peek() === '<') {
+        if (this.peek(1) === '/') {
+          this.error('Unexpected closing tag in UI fragment');
+        }
+        nodes.push(this.parseElement());
+      } else {
+        const textLoc = this.loc();
+        let raw = '';
+        while (!this.eof() && this.peek() !== '<') raw += this.advance();
+        const value = decodeEntities(raw).trim();
+        if (value.length > 0) nodes.push({ type: 'text', value, location: textLoc });
+      }
+    }
+    return nodes;
+  }
+
   parseElement() {
     const startLoc = this.loc();
     // Caller ensures peek() === '<' and it is not a closing tag or comment.
@@ -285,4 +306,18 @@ export function parseUi(source, { file = '<ui>' } = {}) {
     throw new MosaicError(ErrorCodes.UI_PARSE_ERROR, 'UI source must be a string', { file });
   }
   return new UiParser(source, file).parseDocument();
+}
+
+/**
+ * Parses an XML fragment (zero or more sibling elements / text nodes). Used
+ * by the DOM API (DOM.createFromXml / append / setContent / replace).
+ * Returns an array of raw nodes; validation happens in validator.js.
+ * @param {string} source
+ * @param {{file?: string}} [options]
+ */
+export function parseUiFragment(source, { file = '<fragment>' } = {}) {
+  if (typeof source !== 'string') {
+    throw new MosaicError(ErrorCodes.UI_PARSE_ERROR, 'UI fragment source must be a string', { file });
+  }
+  return new UiParser(source, file).parseFragment();
 }

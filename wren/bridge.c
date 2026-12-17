@@ -28,6 +28,13 @@ MB_IMPORT2("mb_host_http") extern int mb_host_http(const char* url, int url_len,
                                                    const char* ok, int ok_len,
                                                    const char* err, int err_len,
                                                    char* out, int out_cap);
+MB_IMPORT2("mb_host_web") extern int mb_host_web(int op,
+                                                 const char* a, int a_len,
+                                                 const char* b, int b_len,
+                                                 const char* c, int c_len,
+                                                 const char* d, int d_len,
+                                                 const char* e, int e_len,
+                                                 char* out, int out_cap);
 
 #define MB_OUT_CAP 32768
 static char out_buf[MB_OUT_CAP];
@@ -319,6 +326,139 @@ static void storage_clear(WrenVM* wren)
   finish_ui_call(wren, r, 0);
 }
 
+// --- Web / platform API (Clipboard, Download, Device, Location, Notify, DOM) ------
+//
+// Every new foreign method funnels through mb_host_web(op, a..e, out, outCap).
+// The argument policy (required vs nullable string, value kinds) lives here so
+// JavaScript receives plain strings; validation and behaviour live in
+// core/runtime.js and core/platform.js.
+
+static int web_arg(WrenVM* wren, int slot, const char* api, int required,
+                   const char** out, int* out_len)
+{
+  WrenType type = wrenGetSlotType(wren, slot);
+  if (type == WREN_TYPE_STRING)
+  {
+    *out = wrenGetSlotBytes(wren, slot, out_len);
+    return 1;
+  }
+  if (type == WREN_TYPE_NULL && !required)
+  {
+    *out = "";
+    *out_len = 0;
+    return 1;
+  }
+  char message[256];
+  snprintf(message, sizeof(message), "%s: expected %s, got another type",
+           api, required ? "a string" : "a string or null");
+  abort_with(wren, message);
+  return 0;
+}
+
+// return_kind: 0 = void, 1 = string result, 2 = boolean result.
+static void web_invoke(WrenVM* wren, int op, const char* args[5], const int lens[5], int return_kind)
+{
+  const char* a = args[0];
+  const char* b = args[1];
+  const char* c = args[2];
+  const char* d = args[3];
+  const char* e = args[4];
+  out_buf[0] = '\0';
+  int r = mb_host_web(op,
+                      a != NULL ? a : "", lens[0],
+                      b != NULL ? b : "", lens[1],
+                      c != NULL ? c : "", lens[2],
+                      d != NULL ? d : "", lens[3],
+                      e != NULL ? e : "", lens[4],
+                      out_buf, MB_OUT_CAP);
+  if (r < 0)
+  {
+    finish_ui_call(wren, r, 0);
+    return;
+  }
+  if (return_kind == 1)
+  {
+    finish_ui_call(wren, r, 1);
+  }
+  else if (return_kind == 2)
+  {
+    wrenSetSlotBool(wren, 0, out_buf[0] == 't');
+  }
+}
+
+// Collects `count` arguments (slots 1..count); the first `required` must be
+// strings, the rest may be strings or null.
+static int web_collect(WrenVM* wren, const char* api, int count, int required,
+                       const char* args[5], int lens[5])
+{
+  for (int i = 0; i < 5; i++)
+  {
+    args[i] = "";
+    lens[i] = 0;
+  }
+  for (int i = 0; i < count; i++)
+  {
+    if (!web_arg(wren, i + 1, api, i < required, &args[i], &lens[i])) return 0;
+  }
+  return 1;
+}
+
+static void web_simple(WrenVM* wren, int op, const char* api, int count, int required, int return_kind)
+{
+  const char* args[5];
+  int lens[5];
+  if (!web_collect(wren, api, count, required, args, lens)) return;
+  web_invoke(wren, op, args, lens, return_kind);
+}
+
+// Clipboard (ops 0..1)
+static void clipboard_write(WrenVM* wren) { web_simple(wren, 0, "Clipboard.writeText", 3, 1, 0); }
+static void clipboard_read(WrenVM* wren) { web_simple(wren, 1, "Clipboard.readText", 2, 1, 0); }
+
+// Download (ops 2..3)
+static void download_save_text(WrenVM* wren) { web_simple(wren, 2, "Download.saveText", 3, 2, 0); }
+static void download_save_url(WrenVM* wren) { web_simple(wren, 3, "Download.saveUrl", 2, 1, 0); }
+
+// Device (ops 4..7)
+static void device_battery(WrenVM* wren) { web_simple(wren, 4, "Device.battery", 1, 1, 0); }
+static void device_network(WrenVM* wren) { web_simple(wren, 5, "Device.network", 0, 0, 1); }
+static void device_on_network_change(WrenVM* wren) { web_simple(wren, 6, "Device.onNetworkChange", 1, 1, 0); }
+static void device_info(WrenVM* wren) { web_simple(wren, 7, "Device.info", 0, 0, 1); }
+
+// Location (ops 8..14)
+static void location_href(WrenVM* wren) { web_simple(wren, 8, "Location.href", 0, 0, 1); }
+static void location_pathname(WrenVM* wren) { web_simple(wren, 9, "Location.pathname", 0, 0, 1); }
+static void location_search(WrenVM* wren) { web_simple(wren, 10, "Location.search", 0, 0, 1); }
+static void location_hash(WrenVM* wren) { web_simple(wren, 11, "Location.hash", 0, 0, 1); }
+static void location_assign(WrenVM* wren) { web_simple(wren, 12, "Location.assign", 1, 1, 0); }
+static void location_replace(WrenVM* wren) { web_simple(wren, 13, "Location.replace", 1, 1, 0); }
+static void location_open(WrenVM* wren) { web_simple(wren, 14, "Location.open", 2, 1, 0); }
+
+// Notify (ops 15..17)
+static void notify_permission(WrenVM* wren) { web_simple(wren, 15, "Notify.permission", 0, 0, 1); }
+static void notify_request_permission(WrenVM* wren) { web_simple(wren, 16, "Notify.requestPermission", 1, 1, 0); }
+static void notify_show(WrenVM* wren) { web_simple(wren, 17, "Notify.show", 5, 1, 0); }
+
+// DOM (ops 20..37)
+static void dom_create(WrenVM* wren) { web_simple(wren, 20, "DOM.create", 2, 2, 1); }
+static void dom_create_from_xml(WrenVM* wren) { web_simple(wren, 21, "DOM.createFromXml", 1, 1, 1); }
+static void dom_append(WrenVM* wren) { web_simple(wren, 22, "DOM.append", 2, 2, 0); }
+static void dom_prepend(WrenVM* wren) { web_simple(wren, 23, "DOM.prepend", 2, 2, 0); }
+static void dom_insert_before(WrenVM* wren) { web_simple(wren, 24, "DOM.insertBefore", 3, 3, 0); }
+static void dom_replace(WrenVM* wren) { web_simple(wren, 25, "DOM.replace", 2, 2, 0); }
+static void dom_remove(WrenVM* wren) { web_simple(wren, 26, "DOM.remove", 1, 1, 0); }
+static void dom_clear(WrenVM* wren) { web_simple(wren, 27, "DOM.clear", 1, 1, 0); }
+static void dom_set_content(WrenVM* wren) { web_simple(wren, 28, "DOM.setContent", 2, 2, 0); }
+static void dom_set_attr(WrenVM* wren) { web_simple(wren, 29, "DOM.setAttr", 3, 3, 0); }
+static void dom_get_attr(WrenVM* wren) { web_simple(wren, 30, "DOM.getAttr", 2, 2, 1); }
+static void dom_remove_attr(WrenVM* wren) { web_simple(wren, 31, "DOM.removeAttr", 2, 2, 0); }
+static void dom_set_text(WrenVM* wren) { web_simple(wren, 32, "DOM.setText", 2, 2, 0); }
+static void dom_get_text(WrenVM* wren) { web_simple(wren, 33, "DOM.getText", 1, 1, 1); }
+static void dom_exists(WrenVM* wren) { web_simple(wren, 34, "DOM.exists", 1, 1, 2); }
+static void dom_children(WrenVM* wren) { web_simple(wren, 35, "DOM.children", 1, 1, 1); }
+static void dom_parent(WrenVM* wren) { web_simple(wren, 36, "DOM.parent", 1, 1, 1); }
+static void dom_on(WrenVM* wren) { web_simple(wren, 37, "DOM.on", 3, 3, 0); }
+
 // HTTP.get_(url, onSuccess, onError) — starts an asynchronous request and returns
 // immediately; the host invokes the App callbacks when it completes.
 static void http_get_foreign(WrenVM* wren)
@@ -388,6 +528,66 @@ static WrenForeignMethodFn bindForeignMethod(WrenVM* wren, const char* module,
     if (strcmp(signature, "setLocale_(_)") == 0) return i18n_set_locale;
     if (strcmp(signature, "t_(_)") == 0) return i18n_t;
     if (strcmp(signature, "has_(_)") == 0) return i18n_has;
+    return NULL;
+  }
+  if (strcmp(class_name, "Clipboard") == 0)
+  {
+    if (strcmp(signature, "writeText_(_,_,_)") == 0) return clipboard_write;
+    if (strcmp(signature, "readText_(_,_)") == 0) return clipboard_read;
+    return NULL;
+  }
+  if (strcmp(class_name, "Download") == 0)
+  {
+    if (strcmp(signature, "saveText_(_,_,_)") == 0) return download_save_text;
+    if (strcmp(signature, "saveUrl_(_,_)") == 0) return download_save_url;
+    return NULL;
+  }
+  if (strcmp(class_name, "Device") == 0)
+  {
+    if (strcmp(signature, "battery_(_)") == 0) return device_battery;
+    if (strcmp(signature, "network_()") == 0) return device_network;
+    if (strcmp(signature, "onNetworkChange_(_)") == 0) return device_on_network_change;
+    if (strcmp(signature, "info_()") == 0) return device_info;
+    return NULL;
+  }
+  if (strcmp(class_name, "Location") == 0)
+  {
+    if (strcmp(signature, "href_()") == 0) return location_href;
+    if (strcmp(signature, "pathname_()") == 0) return location_pathname;
+    if (strcmp(signature, "search_()") == 0) return location_search;
+    if (strcmp(signature, "hash_()") == 0) return location_hash;
+    if (strcmp(signature, "assign_(_)") == 0) return location_assign;
+    if (strcmp(signature, "replace_(_)") == 0) return location_replace;
+    if (strcmp(signature, "open_(_,_)") == 0) return location_open;
+    return NULL;
+  }
+  if (strcmp(class_name, "Notify") == 0)
+  {
+    if (strcmp(signature, "permission_()") == 0) return notify_permission;
+    if (strcmp(signature, "requestPermission_(_)") == 0) return notify_request_permission;
+    if (strcmp(signature, "show_(_,_,_,_,_)") == 0) return notify_show;
+    return NULL;
+  }
+  if (strcmp(class_name, "DOM") == 0)
+  {
+    if (strcmp(signature, "create_(_,_)") == 0) return dom_create;
+    if (strcmp(signature, "createFromXml_(_)") == 0) return dom_create_from_xml;
+    if (strcmp(signature, "append_(_,_)") == 0) return dom_append;
+    if (strcmp(signature, "prepend_(_,_)") == 0) return dom_prepend;
+    if (strcmp(signature, "insertBefore_(_,_,_)") == 0) return dom_insert_before;
+    if (strcmp(signature, "replace_(_,_)") == 0) return dom_replace;
+    if (strcmp(signature, "remove_(_)") == 0) return dom_remove;
+    if (strcmp(signature, "clear_(_)") == 0) return dom_clear;
+    if (strcmp(signature, "setContent_(_,_)") == 0) return dom_set_content;
+    if (strcmp(signature, "setAttr_(_,_,_)") == 0) return dom_set_attr;
+    if (strcmp(signature, "getAttr_(_,_)") == 0) return dom_get_attr;
+    if (strcmp(signature, "removeAttr_(_,_)") == 0) return dom_remove_attr;
+    if (strcmp(signature, "setText_(_,_)") == 0) return dom_set_text;
+    if (strcmp(signature, "getText_(_)") == 0) return dom_get_text;
+    if (strcmp(signature, "exists_(_)") == 0) return dom_exists;
+    if (strcmp(signature, "children_(_)") == 0) return dom_children;
+    if (strcmp(signature, "parent_(_)") == 0) return dom_parent;
+    if (strcmp(signature, "on_(_,_,_)") == 0) return dom_on;
     return NULL;
   }
   return NULL;

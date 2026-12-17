@@ -9,7 +9,8 @@ Only the VM sources under `src/vm` and `include/wren.h` are vendored, unmodified
 - creates the `WrenVM` with `wrenInitConfiguration` (custom allocator = libc realloc/free),
 - forwards `System.print` output and compile/runtime/stack-trace errors to the host,
 - binds the `UI` foreign static methods (`set`, `get`, `show`, `hide`, `navigate`, `alert`, `log`, `back`, `canBack`),
-- binds the `HTTP` foreign static method `get_(url, onSuccess, onError)` used by the Wren `HTTP.get` wrapper,
+- binds the `Storage` / `I18n` foreign static methods and the `HTTP` foreign static method `get_(url, onSuccess, onError)` used by the Wren `HTTP.get` wrapper,
+- binds the Web platform / DOM foreign static methods: `Clipboard` (`writeText_`, `readText_`), `Download` (`saveText_`, `saveUrl_`), `Device` (`battery_`, `network_`, `onNetworkChange_`, `info_`), `Location` (`href_` / `pathname_` / `search_` / `hash_` / `assign_` / `replace_` / `open_`), `Notify` (`permission_`, `requestPermission_`, `show_`) and `DOM` (`create_` … `on_`),
 - exposes `mb_wren_*` functions for the JavaScript engine (`core/wren-engine.js`).
 
 ## Build
@@ -19,7 +20,7 @@ WASI_SDK_PATH=/path/to/wasi-sdk sh wren/build.sh
 ```
 
 Tested with wasi-sdk 35 (clang 23.1.6, target `wasm32-wasip1`). The output
-`wren/dist/mosaicboard-wren.wasm` (about 420 KB) is committed so the web
+`wren/dist/mosaicboard-wren.wasm` (about 437 KB) is committed so the web
 runtime runs without a toolchain or network access.
 
 Flags / notes:
@@ -59,4 +60,16 @@ Imports:
 - `env.mb_host_error(type, modulePtr, moduleLen, line, msgPtr, msgLen)` — compile/runtime/stack-trace diagnostics.
 - `env.mb_host_ui(op, aPtr, aLen, bPtr, bLen, kindPtr, kindLen, outPtr, outCap)` — UI / Storage / I18n API bridge (op 0..8 = set, get, show, hide, navigate, alert, log, back, canBack; 9 = toast; 10..13 = storage set/get/remove/clear; 14..17 = I18n locale/setLocale/t/has). Returns bytes written to `out` for string/boolean-returning ops, 0 for others, or -1 after writing a NUL-terminated error message (the C side then calls `wrenAbortFiber`).
 - `env.mb_host_http(urlPtr, urlLen, okPtr, okLen, errPtr, errLen, outPtr, outCap)` — starts an asynchronous HTTP GET from the host; returns 0 on scheduling, or -1 after writing a NUL-terminated error message. The host later invokes the App callbacks through `mb_wren_call_string`.
+- `env.mb_host_web(op, aPtr, aLen, bPtr, bLen, cPtr, cLen, dPtr, dLen, ePtr, eLen, outPtr, outCap)` — Web platform API and DOM API bridge. Five string arguments (omitted/nullable args arrive as empty strings). Op codes (mirrored in `core/platform.js` `WEB_OPS`):
+  - `0` Clipboard.writeText(text, onDone, onError), `1` Clipboard.readText(onSuccess, onError)
+  - `2` Download.saveText(filename, content, mimeType), `3` Download.saveUrl(url, filename)
+  - `4` Device.battery(onResult), `5` Device.network(), `6` Device.onNetworkChange(callback), `7` Device.info()
+  - `8..11` Location.href / pathname / search / hash, `12` assign(url), `13` replace(url), `14` open(url, newTab)
+  - `15` Notify.permission(), `16` Notify.requestPermission(onResult), `17` Notify.show(title, body, icon, onDone, onError)
+  - `20` DOM.create(tag, id), `21` DOM.createFromXml(xml), `22` DOM.append(parentId, idOrXml), `23` DOM.prepend(parentId, idOrXml), `24` DOM.insertBefore(parentId, refId, idOrXml), `25` DOM.replace(targetId, idOrXml), `26` DOM.remove(id), `27` DOM.clear(parentId), `28` DOM.setContent(parentId, xml), `29` DOM.setAttr(id, key, value), `30` DOM.getAttr(id, key), `31` DOM.removeAttr(id, key), `32` DOM.setText(id, text), `33` DOM.getText(id), `34` DOM.exists(id), `35` DOM.children(parentId), `36` DOM.parent(id), `37` DOM.on(id, eventName, callback)
+  - Returns bytes written to `out` for string-returning ops, writes `"true"`/`"false"` for boolean-returning ops (`DOM.exists`), 0 for void ops, or -1 after writing a NUL-terminated error message (the C side aborts the Wren fiber). Asynchronous results (Clipboard / Device / Notify callbacks) are delivered later by the host through `mb_wren_call` / `mb_wren_call_string`.
 - `wasi_snapshot_preview1.clock_time_get`, `wasi_snapshot_preview1.poll_oneoff` — stubbed in JS (clock uses `Date.now()` nanoseconds).
+
+## Wren prelude classes
+
+`core/wren-engine.js` prepends `UI_PRELUDE` before `main.wren` in module `main`. Besides `UI`, `Storage`, `HTTP` and `I18n`, it declares `Clipboard`, `Download`, `Device`, `Location`, `Notify` and `DOM`. The Wren-level methods are convenience wrappers around the `*_` foreign methods listed above (e.g. `Notify.show(title)` calls `show_(title, "", null, null, null)`, `DOM.setAttr` converts String/Num/Bool to a string and aborts on other types). See `README.md` for the full API tables and `docs/design-notes.md` sections 18–19 for design decisions.

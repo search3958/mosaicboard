@@ -1,0 +1,2 @@
+mosaicboard sample file
+This file is downloaded by Download.saveUrl.

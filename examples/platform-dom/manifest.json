@@ -1,0 +1,9 @@
+{
+  "name": "Platform & DOM",
+  "version": "1.0.0",
+  "description": "Clipboard, downloads, device info, location, Web notifications and dynamic DOM operations",
+  "entry": { "ui": "app/main.ui", "wren": "app/main.wren" },
+  "runtime": {
+    "logLevel": "info"
+  }
+}

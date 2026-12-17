@@ -5,9 +5,16 @@
 
 import { MosaicError, ErrorCodes, asMosaicError } from './errors.js';
 import { Logger, isLogLevel } from './logger.js';
-import { parseUi } from './parser.js';
+import { parseUi, parseUiFragment } from './parser.js';
 import {
   validateUiTree,
+  validateUiFragment,
+  validateInsertion,
+  validateParentChildren,
+  validateAttrChange,
+  validateAttrRemoval,
+  subtreeText,
+  COMPONENTS,
   walkElements,
   textContent,
   elementLabel,
@@ -17,6 +24,17 @@ import {
   COLLAPSIBLE,
   DEFAULT_TRANSITION,
 } from './validator.js';
+import {
+  WEB_OPS,
+  createHeadlessPlatform,
+  sanitizeFilename,
+  defaultMimeType,
+  resolveNavigationUrl,
+  normalizeBattery,
+  normalizeNetwork,
+  normalizeDeviceInfo,
+  normalizePermission,
+} from './platform.js';
 import { StateStore } from './state.js';
 import { EventManager } from './events.js';
 import { UI_PRELUDE } from './wren-engine.js';
@@ -30,6 +48,19 @@ const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 const TRANSITION_MODES = new Set(['smooth', 'fullscreen', 'instant']);
 // Components whose visible text starts from text content and can be localised.
 const TEXT_LOCALIZABLE = new Set(['text', 'badge', 'button', 'chip', 'list-item', 'chat-bubble']);
+// Tags whose runtime value is derived from their text content.
+const TEXT_VALUE_TAGS = new Set(['text', 'badge', 'button', 'chip', 'textarea', 'list-item', 'chat-bubble']);
+// Containers whose DOM children map 1:1 to the tree, so the DOM API can insert
+// and remove directly instead of rebuilding the parent widget.
+const TARGETED_SIMPLE_PARENT = new Set(['column', 'row', 'scroll', 'frame', 'grid', 'list', 'accordion', 'button-group']);
+// Child components rendered by a host widget (refreshing one rebuilds the host).
+const COMPOSITE_HOST_TAGS = Object.freeze({
+  radio: 'radio-group',
+  tab: 'tabs',
+  option: 'select',
+  'bottom-nav-item': 'bottom-nav',
+  'fab-action': 'fab',
+});
 
 /**
  * Validates manifest.json. It only carries app metadata, entry points and
@@ -142,7 +173,7 @@ export class MosaicRuntime {
    * @param {(error: MosaicError) => void} [options.onError]
    * @param {{get: (url: string) => Promise<string>}} [options.httpClient]
    */
-  constructor({ loader, renderer, engine, logger = null, onError = null, httpClient = null, storage = null, storageBackend = null, preferredLanguages = null }) {
+  constructor({ loader, renderer, engine, logger = null, onError = null, httpClient = null, storage = null, storageBackend = null, preferredLanguages = null, platform = null }) {
     if (!loader) throw new TypeError('MosaicRuntime requires a loader');
     if (!engine) throw new TypeError('MosaicRuntime requires a WrenEngine');
     this.loader = loader;
@@ -154,6 +185,7 @@ export class MosaicRuntime {
     this.storageBackend = storageBackend;
     this.storage = storage;
     this.preferredLanguages = preferredLanguages;
+    this.platform = platform ?? createHeadlessPlatform();
     this.i18n = new I18nCatalog();
 
     this.state = new StateStore();
@@ -181,6 +213,13 @@ export class MosaicRuntime {
     this._mounted = false;
     this._started = false;
     this._pendingAction = null;
+    // Dynamic DOM state: detached nodes created by DOM.create / createFromXml
+    // live in `_detachedIds` until attached; `_dynamicEvents` remembers DOM.on
+    // bindings so a later attach can wire the renderer listeners.
+    this._detachedIds = new Map();
+    this._dynamicEvents = new Map();
+    this._domUidCounter = 0;
+    this._platformUnsubscribers = [];
 
     this._uiApi = {
       set: (id, value, kind) => this._uiSet(id, value, kind),
@@ -206,6 +245,7 @@ export class MosaicRuntime {
         t: (key) => this.i18n.t(key),
         has: (key) => this.i18n.has(key),
       },
+      web: (op, a, b, c, d, e) => this._handleWeb(op, a, b, c, d, e),
     };
   }
 
@@ -537,8 +577,12 @@ export class MosaicRuntime {
     this.tree = root;
     this.idIndex = new Map();
     this.bindings = new Map();
+    this._detachedIds.clear();
+    this._dynamicEvents.clear();
 
     walkElements(root, (node) => {
+      node._active = true;
+      node._attached = true;
       if (node.id !== null) this.idIndex.set(node.id, node);
       node.value = this._initialValue(node);
       if (COLLAPSIBLE.has(node.tag)) node.visible = Boolean(node.value);
@@ -565,6 +609,7 @@ export class MosaicRuntime {
       node.value = this.state.get(node.bind);
       if (COLLAPSIBLE.has(node.tag)) node.visible = Boolean(node.value);
       const unsubscribe = this.state.subscribe(node.bind, (value) => this._onStateChange(node, value));
+      node._unsubscribe = unsubscribe;
       this._unsubscribers.push(unsubscribe);
       if (!this.bindings.has(node.bind)) this.bindings.set(node.bind, []);
       this.bindings.get(node.bind).push(node);
@@ -737,13 +782,20 @@ export class MosaicRuntime {
 
   /** Called by the renderer when an input-like control changes its value. */
   handleInput(node, rawValue) {
-    return this._syncInput(node, rawValue);
+    const synced = this._syncInput(node, rawValue);
+    if (synced && this.events.has(node, 'input')) {
+      // DOM.on(id, 'input', ...) is delivered after the state value is synced.
+      void this.dispatch(node, 'input').catch(() => {});
+    }
+    return synced;
   }
 
   /** Syncs the value and invokes the element's on-change handler, if any. */
   async handleChange(node, rawValue) {
     if (!this._syncInput(node, rawValue)) return false;
-    if (node.changeHandler === null) return true;
+    // Static on-change handlers and dynamic DOM.on(id, 'change', ...) both
+    // land in the event table.
+    if (!this.events.has(node, 'change')) return true;
     return this.dispatch(node, 'change');
   }
 
@@ -1462,6 +1514,1279 @@ export class MosaicRuntime {
     this.logger.info(`[UI] ${message}`);
   }
 
+  // --- Web / platform API (Clipboard, Download, Device, Location, Notify) ----------
+
+  _handleWeb(op, a, b, c, d, e) {
+    if (op >= WEB_OPS.DOM_CREATE) return this._handleDom(op, a, b, c, d, e);
+    return this._handlePlatform(op, a, b, c, d, e);
+  }
+
+  _handleDom(op, a, b, c, d, e) {
+    switch (op) {
+      case WEB_OPS.DOM_CREATE: return this._domCreate(a, b);
+      case WEB_OPS.DOM_CREATE_XML: return this._domCreateFromXml(a);
+      case WEB_OPS.DOM_APPEND: return this._domInsert('append', a, b, null);
+      case WEB_OPS.DOM_PREPEND: return this._domInsert('prepend', a, b, null);
+      case WEB_OPS.DOM_INSERT_BEFORE: return this._domInsert('before', a, c, b);
+      case WEB_OPS.DOM_REPLACE: return this._domReplace(a, b);
+      case WEB_OPS.DOM_REMOVE: return this._domRemove(a);
+      case WEB_OPS.DOM_CLEAR: return this._domClear(a);
+      case WEB_OPS.DOM_SET_CONTENT: return this._domSetContent(a, b);
+      case WEB_OPS.DOM_SET_ATTR: return this._domSetAttr(a, b, c);
+      case WEB_OPS.DOM_GET_ATTR: {
+        const node = this._requireNode(a, 'DOM.getAttr');
+        return node.attrs[b] ?? '';
+      }
+      case WEB_OPS.DOM_REMOVE_ATTR: return this._domRemoveAttr(a, b);
+      case WEB_OPS.DOM_SET_TEXT: return this._domSetText(a, b);
+      case WEB_OPS.DOM_GET_TEXT: {
+        const node = this._requireNode(a, 'DOM.getText');
+        return subtreeText(node);
+      }
+      case WEB_OPS.DOM_EXISTS: return Boolean(this._lookupNode(a));
+      case WEB_OPS.DOM_CHILDREN: {
+        const node = this._requireNode(a, 'DOM.children');
+        const ids = (node.children ?? [])
+          .filter((child) => child.type === 'element' && child.id !== null && child.id !== undefined)
+          .map((child) => child.id);
+        return JSON.stringify(ids);
+      }
+      case WEB_OPS.DOM_PARENT: {
+        const node = this._requireNode(a, 'DOM.parent');
+        const parent = node.parent;
+        return parent && parent.id !== null && parent.id !== undefined ? parent.id : '';
+      }
+      case WEB_OPS.DOM_ON: return this._domOn(a, b, c);
+      default:
+        throw new MosaicError(ErrorCodes.UI_API_ERROR, `Unknown web API operation: ${op}`, { file: this.wrenFile });
+    }
+  }
+
+  _platformFailure(api, err) {
+    const reason = err && err.message ? err.message : String(err);
+    return new MosaicError(ErrorCodes.UI_API_ERROR, `${api} failed: ${reason}`, {
+      file: this.wrenFile,
+      cause: reason,
+    });
+  }
+
+  _platformCall(api, fn) {
+    try {
+      return fn();
+    } catch (err) {
+      throw this._platformFailure(api, err);
+    }
+  }
+
+  _checkPlatformCallback(name, role, api) {
+    if (typeof name !== 'string' || name.trim().length === 0) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: ${role} callback name must be a non-empty string`, {
+        file: this.wrenFile,
+      });
+    }
+    const handler = name.trim();
+    const exists = typeof this.engine.hasAppMethod === 'function'
+      ? (this.engine.hasAppMethod(`${handler}(_)`) || this.engine.hasAppMethod(`${handler}()`))
+      : (this.engine.hasMethod(this.appClass, `${handler}(_)`, false)
+        || this.engine.hasMethod(this.appClass, `${handler}()`, false));
+    if (!exists) {
+      throw new MosaicError(
+        ErrorCodes.UI_EVENT_HANDLER_NOT_FOUND,
+        `${api}: ${role} callback '${handler}' is not defined in class ${this.appClass}`,
+        { file: this.wrenFile },
+      );
+    }
+    return handler;
+  }
+
+  _requiredCallback(name, role, api) {
+    return this._checkPlatformCallback(name, role, api);
+  }
+
+  _optionalCallback(name, role, api) {
+    if (typeof name !== 'string' || name.trim().length === 0) return '';
+    return this._checkPlatformCallback(name, role, api);
+  }
+
+  /** Delivers an asynchronous platform result to an App callback (0- or 1-arg). */
+  _deliverPlatform(handler, payload, api, role, isError = false) {
+    if (!this._started || !this.engine) return;
+    const text = payload === undefined || payload === null ? '' : String(payload);
+    try {
+      let called = false;
+      if (this.engine.hasMethod(this.appClass, `${handler}(_)`, false)) {
+        this.engine.callAppWithString(handler, text, this.wrenFile);
+        called = true;
+      } else if (this.engine.hasMethod(this.appClass, `${handler}()`, false)) {
+        this.engine.callApp(handler, this.wrenFile);
+        called = true;
+      }
+      if (!called) {
+        this._report(new MosaicError(
+          ErrorCodes.UI_EVENT_HANDLER_NOT_FOUND,
+          `${api}: ${role} callback '${handler}' is not defined in class ${this.appClass}`,
+          { file: this.wrenFile },
+        ));
+        return;
+      }
+    } catch (err) {
+      const base = asMosaicError(err, ErrorCodes.WREN_RUNTIME_ERROR, `${api} ${role} callback '${handler}' failed`, {
+        file: this.wrenFile,
+      });
+      this._report(new MosaicError(base.code, base.message, {
+        file: base.file ?? this.wrenFile,
+        line: base.line,
+        column: base.column,
+        cause: base.cause ?? `${api} ${role} callback '${handler}' (${isError ? 'error' : 'result'}) failed`,
+        related: base.related,
+        uiError: base.uiError,
+        details: base.details,
+      }));
+      return;
+    }
+    if (this._pendingAction) {
+      const action = this._pendingAction;
+      this._pendingAction = null;
+      void this._runAction(action).catch((err) => {
+        this._report(asMosaicError(err, ErrorCodes.UI_NAVIGATE_FAILED, `Navigation failed after ${api} callback '${handler}'`, {
+          file: this.uiFile,
+        }));
+      });
+    }
+  }
+
+  _handlePlatform(op, a, b, c, d, e) {
+    switch (op) {
+      case WEB_OPS.CLIPBOARD_WRITE: return this._platformClipboardWrite(a, b, c);
+      case WEB_OPS.CLIPBOARD_READ: return this._platformClipboardRead(a, b);
+      case WEB_OPS.DOWNLOAD_TEXT: return this._platformDownloadText(a, b, c);
+      case WEB_OPS.DOWNLOAD_URL: return this._platformDownloadUrl(a, b);
+      case WEB_OPS.BATTERY: return this._platformBattery(a);
+      case WEB_OPS.NETWORK:
+        return JSON.stringify(normalizeNetwork(this._platformCall('Device.network', () => this.platform.network())));
+      case WEB_OPS.NETWORK_CHANGE: return this._platformNetworkChange(a);
+      case WEB_OPS.DEVICE_INFO:
+        return JSON.stringify(normalizeDeviceInfo(this._platformCall('Device.info', () => this.platform.deviceInfo())));
+      case WEB_OPS.LOCATION_HREF: return this._platformLocationField('href', 'Location.href');
+      case WEB_OPS.LOCATION_PATHNAME: return this._platformLocationField('pathname', 'Location.pathname');
+      case WEB_OPS.LOCATION_SEARCH: return this._platformLocationField('search', 'Location.search');
+      case WEB_OPS.LOCATION_HASH: return this._platformLocationField('hash', 'Location.hash');
+      case WEB_OPS.LOCATION_ASSIGN:
+      case WEB_OPS.LOCATION_REPLACE:
+      case WEB_OPS.LOCATION_OPEN: return this._platformLocationNavigate(op, a, b);
+      case WEB_OPS.NOTIFY_PERMISSION: return this._platformNotifyPermission();
+      case WEB_OPS.NOTIFY_REQUEST_PERMISSION: return this._platformNotifyRequest(a);
+      case WEB_OPS.NOTIFY_SHOW: return this._platformNotifyShow(a, b, c, d, e);
+      default:
+        throw new MosaicError(ErrorCodes.UI_API_ERROR, `Unknown web API operation: ${op}`, { file: this.wrenFile });
+    }
+  }
+
+  _platformClipboardWrite(text, onDone, onError) {
+    const api = 'Clipboard.writeText';
+    const done = this._optionalCallback(onDone, 'onDone', api);
+    const fail = this._optionalCallback(onError, 'onError', api);
+    let pending;
+    try {
+      pending = Promise.resolve(this.platform.clipboardWriteText(typeof text === 'string' ? text : String(text ?? '')));
+    } catch (err) {
+      pending = Promise.reject(err);
+    }
+    pending.then(
+      () => { if (done) this._deliverPlatform(done, '', api, 'onDone'); },
+      (err) => {
+        if (!this._started) return;
+        const reason = err && err.message ? err.message : String(err);
+        if (fail) this._deliverPlatform(fail, reason, api, 'onError', true);
+        else this._report(this._platformFailure(api, err));
+      },
+    ).catch((err) => this.logger.error(`${api} callback handling failed: ${err?.message ?? err}`));
+  }
+
+  _platformClipboardRead(onSuccess, onError) {
+    const api = 'Clipboard.readText';
+    const ok = this._requiredCallback(onSuccess, 'onSuccess', api);
+    const fail = this._optionalCallback(onError, 'onError', api);
+    let pending;
+    try {
+      pending = Promise.resolve(this.platform.clipboardReadText());
+    } catch (err) {
+      pending = Promise.reject(err);
+    }
+    pending.then(
+      (value) => this._deliverPlatform(ok, value === undefined || value === null ? '' : String(value), api, 'onSuccess'),
+      (err) => {
+        if (!this._started) return;
+        const reason = err && err.message ? err.message : String(err);
+        if (fail) this._deliverPlatform(fail, reason, api, 'onError', true);
+        else this._report(this._platformFailure(api, err));
+      },
+    ).catch((err) => this.logger.error(`${api} callback handling failed: ${err?.message ?? err}`));
+  }
+
+  _platformDownloadText(filename, content, mimeType) {
+    const api = 'Download.saveText';
+    if (typeof filename !== 'string' || filename.trim().length === 0) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: filename must be a non-empty string`, { file: this.wrenFile });
+    }
+    const safeName = sanitizeFilename(filename);
+    const type = defaultMimeType(safeName, mimeType);
+    const text = typeof content === 'string' ? content : String(content ?? '');
+    let result;
+    try {
+      result = this.platform.saveText({ filename: safeName, content: text, mimeType: type });
+    } catch (err) {
+      throw this._platformFailure(api, err);
+    }
+    if (result && typeof result.then === 'function') {
+      result.catch((err) => { if (this._started) this._report(this._platformFailure(api, err)); });
+    }
+  }
+
+  _platformDownloadUrl(url, filename) {
+    const api = 'Download.saveUrl';
+    if (typeof url !== 'string' || url.trim().length === 0) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: url must be a non-empty string`, { file: this.wrenFile });
+    }
+    const trimmed = url.trim();
+    let resolved;
+    if (/^https?:\/\//i.test(trimmed)) {
+      resolved = trimmed;
+    } else if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(trimmed)) {
+      throw new MosaicError(
+        ErrorCodes.UI_API_ERROR,
+        `${api}: unsupported URL scheme in '${trimmed}' (only http, https or relative URLs are allowed)`,
+        { file: this.wrenFile },
+      );
+    } else {
+      resolved = this.loader.resolve(this.manifestUrl, trimmed);
+    }
+    let rawName = typeof filename === 'string' ? filename.trim() : '';
+    if (rawName.length === 0) {
+      try {
+        const parsed = new URL(resolved, 'http://localhost/');
+        rawName = parsed.pathname.split('/').filter(Boolean).pop() ?? '';
+      } catch { rawName = ''; }
+      if (rawName.length === 0) rawName = 'download';
+    }
+    const safeName = sanitizeFilename(rawName);
+    let result;
+    try {
+      result = this.platform.saveUrl({ url: resolved, filename: safeName });
+    } catch (err) {
+      throw this._platformFailure(api, err);
+    }
+    if (result && typeof result.then === 'function') {
+      result.catch((err) => { if (this._started) this._report(this._platformFailure(api, err)); });
+    }
+  }
+
+  _platformBattery(onResult) {
+    const api = 'Device.battery';
+    const handler = this._requiredCallback(onResult, 'onResult', api);
+    let pending;
+    try {
+      pending = Promise.resolve(this.platform.battery());
+    } catch (err) {
+      pending = Promise.reject(err);
+    }
+    pending.then(
+      (raw) => {
+        if (!this._started) return;
+        this._deliverPlatform(handler, JSON.stringify(normalizeBattery(raw)), api, 'onResult');
+      },
+      () => {
+        if (!this._started) return;
+        this._deliverPlatform(handler, JSON.stringify(normalizeBattery({ supported: false })), api, 'onResult');
+      },
+    ).catch((err) => this.logger.error(`${api} callback handling failed: ${err?.message ?? err}`));
+  }
+
+  _platformNetworkChange(callback) {
+    const api = 'Device.onNetworkChange';
+    const handler = this._requiredCallback(callback, 'callback', api);
+    let unsubscribe;
+    try {
+      unsubscribe = this.platform.onNetworkChange((info) => {
+        if (!this._started) return;
+        const eventName = info && typeof info.event === 'string' ? info.event : 'connectionchange';
+        const payload = JSON.stringify({ event: eventName, ...normalizeNetwork(info ?? {}) });
+        this._deliverPlatform(handler, payload, api, 'callback');
+      });
+    } catch (err) {
+      throw this._platformFailure(api, err);
+    }
+    if (typeof unsubscribe === 'function') this._platformUnsubscribers.push(unsubscribe);
+  }
+
+  _platformLocationField(field, api) {
+    const loc = this._platformCall(api, () => (typeof this.platform.location === 'function' ? this.platform.location() : {})) ?? {};
+    const value = loc[field];
+    return value === undefined || value === null ? '' : String(value);
+  }
+
+  _platformLocationNavigate(op, url, newTabFlag) {
+    const api = op === WEB_OPS.LOCATION_ASSIGN
+      ? 'Location.assign'
+      : (op === WEB_OPS.LOCATION_REPLACE ? 'Location.replace' : 'Location.open');
+    if (typeof url !== 'string' || url.trim().length === 0) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: url must be a non-empty string`, { file: this.wrenFile });
+    }
+    let base = '';
+    try {
+      base = typeof this.platform.location === 'function' ? String(this.platform.location()?.href ?? '') : '';
+    } catch { base = ''; }
+    const target = resolveNavigationUrl(url, base);
+    if (target === null) {
+      throw new MosaicError(
+        ErrorCodes.UI_API_ERROR,
+        `${api}: unsupported URL scheme in '${url.trim()}' (only http, https or relative URLs are allowed)`,
+        { file: this.wrenFile },
+      );
+    }
+    const newTab = newTabFlag === 'true';
+    let result;
+    try {
+      if (op === WEB_OPS.LOCATION_ASSIGN) result = this.platform.locationAssign(target);
+      else if (op === WEB_OPS.LOCATION_REPLACE) result = this.platform.locationReplace(target);
+      else result = this.platform.locationOpen(target, newTab);
+    } catch (err) {
+      throw this._platformFailure(api, err);
+    }
+    if (result && typeof result.then === 'function') {
+      result.catch((err) => { if (this._started) this._report(this._platformFailure(api, err)); });
+    }
+  }
+
+  _platformNotifyPermission() {
+    try {
+      if (typeof this.platform.notificationPermission !== 'function') return 'unsupported';
+      return normalizePermission(this.platform.notificationPermission());
+    } catch {
+      return 'unsupported';
+    }
+  }
+
+  _platformNotifyRequest(onResult) {
+    const api = 'Notify.requestPermission';
+    const handler = this._requiredCallback(onResult, 'onResult', api);
+    let pending;
+    try {
+      pending = Promise.resolve(this.platform.requestNotificationPermission());
+    } catch (err) {
+      pending = Promise.reject(err);
+    }
+    pending.then(
+      (value) => {
+        if (!this._started) return;
+        this._deliverPlatform(handler, normalizePermission(value), api, 'onResult');
+      },
+      () => {
+        if (!this._started) return;
+        let fallback = 'unsupported';
+        try { fallback = normalizePermission(this.platform.notificationPermission()); } catch { fallback = 'unsupported'; }
+        this._deliverPlatform(handler, fallback, api, 'onResult');
+      },
+    ).catch((err) => this.logger.error(`${api} callback handling failed: ${err?.message ?? err}`));
+  }
+
+  _platformNotifyShow(title, body, icon, onDone, onError) {
+    const api = 'Notify.show';
+    if (typeof title !== 'string' || title.trim().length === 0) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: title must be a non-empty string`, { file: this.wrenFile });
+    }
+    const done = this._optionalCallback(onDone, 'onDone', api);
+    const fail = this._optionalCallback(onError, 'onError', api);
+    const options = {
+      title,
+      body: typeof body === 'string' ? body : '',
+      icon: typeof icon === 'string' && icon.length > 0 ? icon : null,
+    };
+    let pending;
+    try {
+      if (typeof this.platform.showNotification !== 'function') {
+        pending = Promise.reject(new Error('Notifications are not supported in this environment'));
+      } else {
+        pending = Promise.resolve(this.platform.showNotification(options));
+      }
+    } catch (err) {
+      pending = Promise.reject(err);
+    }
+    pending.then(
+      () => { if (done) this._deliverPlatform(done, '', api, 'onDone'); },
+      (err) => {
+        if (!this._started) return;
+        const reason = err && err.message ? err.message : String(err);
+        if (fail) this._deliverPlatform(fail, reason, api, 'onError', true);
+        else this._report(this._platformFailure(api, err));
+      },
+    ).catch((err) => this.logger.error(`${api} callback handling failed: ${err?.message ?? err}`));
+  }
+
+  // --- Dynamic DOM API (DOM.*) ------------------------------------------------------
+
+  _lookupNode(id) {
+    return this.idIndex.get(id) ?? this._detachedIds.get(id) ?? null;
+  }
+
+  _requireNode(id, api) {
+    if (typeof id !== 'string' || id.length === 0) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: element id must be a non-empty string`, { file: this.wrenFile });
+    }
+    const node = this._lookupNode(id);
+    if (!node) {
+      throw new MosaicError(ErrorCodes.UI_ELEMENT_NOT_FOUND, `${api}: element '${id}' not found`, { file: this.uiFile });
+    }
+    return node;
+  }
+
+  _assignUids(root) {
+    walkElements(root, (node) => { node.uid = `d${++this._domUidCounter}`; });
+  }
+
+  _markDetachedTree(root) {
+    walkElements(root, (node) => {
+      node._active = false;
+      node._attached = false;
+      if (node.id !== null && node.id !== undefined) this._detachedIds.set(node.id, node);
+    });
+  }
+
+  _isTargetedParent(node) {
+    if (!node || !TARGETED_SIMPLE_PARENT.has(node.tag)) return false;
+    if (node.tag === 'list' && node.attrs?.sortable === 'true') return false;
+    return true;
+  }
+
+  _assertIdsFree(nodes, { ignoreIds = new Set() } = {}) {
+    const seen = new Set();
+    for (const root of nodes) {
+      if (!root || root.type !== 'element') continue;
+      walkElements(root, (node) => {
+        if (node.id === null || node.id === undefined) return;
+        if (seen.has(node.id)) {
+          throw new MosaicError(ErrorCodes.UI_DUPLICATE_ID, `Duplicate id '${node.id}': already used in the current screen`, {
+            file: node.location?.file ?? '<dom>',
+            element: elementLabel(node),
+            attribute: 'id',
+          });
+        }
+        seen.add(node.id);
+        const existing = this.idIndex.get(node.id) ?? this._detachedIds.get(node.id) ?? null;
+        if (existing && existing !== node && !ignoreIds.has(node.id)) {
+          throw new MosaicError(ErrorCodes.UI_DUPLICATE_ID, `Duplicate id '${node.id}': already used in the current screen`, {
+            file: node.location?.file ?? '<dom>',
+            element: elementLabel(node),
+            attribute: 'id',
+          });
+        }
+      });
+    }
+  }
+
+  _preflightNodes(nodes, { ignoreIds = new Set() } = {}) {
+    this._assertIdsFree(nodes, { ignoreIds });
+    const plannedBinds = new Map();
+    const checkHandler = (node, handler, attr) => {
+      if (handler === null || handler === undefined) return;
+      const exists = typeof this.engine.hasAppMethod === 'function'
+        ? this.engine.hasAppMethod(`${handler}()`)
+        : this.engine.hasMethod(this.appClass, `${handler}()`, false);
+      if (!exists) {
+        throw new MosaicError(
+          ErrorCodes.UI_EVENT_HANDLER_NOT_FOUND,
+          `Event handler not defined in class ${this.appClass}: '${handler}'`,
+          {
+            file: node.location?.file ?? '<dom>',
+            line: node.location?.line ?? null,
+            column: node.location?.column ?? null,
+            element: elementLabel(node),
+            attribute: attr,
+          },
+        );
+      }
+    };
+    for (const root of nodes) {
+      if (!root || root.type !== 'element') continue;
+      walkElements(root, (node) => {
+        if (node.tag === 'embed') {
+          throw new MosaicError(ErrorCodes.UI_API_ERROR, 'DOM: <embed> cannot be added dynamically', {
+            file: node.location?.file ?? '<dom>',
+            element: elementLabel(node),
+          });
+        }
+        if (node.bind !== null) {
+          const expected = BIND_TYPES[node.tag] ?? 'string';
+          if (this.state.has(node.bind)) {
+            if (this.state.typeOf(node.bind) !== expected) {
+              throw new MosaicError(
+                ErrorCodes.UI_STATE_TYPE_MISMATCH,
+                `State '${node.bind}' is ${this.state.typeOf(node.bind)} and cannot be bound to <${node.tag}> (expects ${expected})`,
+                {
+                  file: node.location?.file ?? '<dom>',
+                  element: elementLabel(node),
+                  attribute: 'bind',
+                },
+              );
+            }
+          } else if (plannedBinds.has(node.bind)) {
+            if (plannedBinds.get(node.bind) !== expected) {
+              throw new MosaicError(
+                ErrorCodes.UI_STATE_TYPE_MISMATCH,
+                `State '${node.bind}' is defined as ${plannedBinds.get(node.bind)} in this fragment and cannot be bound to <${node.tag}> (expects ${expected})`,
+                {
+                  file: node.location?.file ?? '<dom>',
+                  element: elementLabel(node),
+                  attribute: 'bind',
+                },
+              );
+            }
+          } else {
+            plannedBinds.set(node.bind, expected);
+          }
+        }
+        checkHandler(node, node.handler, 'on-click');
+        checkHandler(node, node.changeHandler, 'on-change');
+      });
+    }
+  }
+
+  _activateSubtree(root, parent) {
+    const visit = (node, parentNode) => {
+      node.parent = parentNode;
+      if (node._active) return;
+      if (node.id !== null && node.id !== undefined) {
+        this._detachedIds.delete(node.id);
+        this.idIndex.set(node.id, node);
+      }
+      node.value = this._initialValue(node);
+      if (COLLAPSIBLE.has(node.tag)) node.visible = Boolean(node.value);
+      if (node.bind !== null) {
+        if (!this.state.has(node.bind)) {
+          this.state.define(node.bind, node.value);
+        }
+        node.value = this.state.get(node.bind);
+        if (COLLAPSIBLE.has(node.tag)) node.visible = Boolean(node.value);
+        const unsubscribe = this.state.subscribe(node.bind, (value) => this._onStateChange(node, value));
+        node._unsubscribe = unsubscribe;
+        this._unsubscribers.push(unsubscribe);
+        if (!this.bindings.has(node.bind)) this.bindings.set(node.bind, []);
+        this.bindings.get(node.bind).push(node);
+      }
+      if (node.handler !== null && !this.events.has(node, 'click')) {
+        this.events.register(node, 'click', node.handler);
+      }
+      if (node.changeHandler !== null && !this.events.has(node, 'change')) {
+        this.events.register(node, 'change', node.changeHandler);
+      }
+      node._active = true;
+      node._attached = true;
+      for (const child of node.children ?? []) {
+        if (child.type === 'element') visit(child, node);
+      }
+    };
+    visit(root, parent);
+  }
+
+  _deactivateSubtree(root) {
+    const visit = (node) => {
+      if (!node || node.type !== 'element') return;
+      for (const child of node.children ?? []) {
+        if (child.type === 'element') visit(child);
+      }
+      if (node._unsubscribe) {
+        try { node._unsubscribe(); } catch { /* ignore */ }
+        node._unsubscribe = null;
+      }
+      if (node.bind !== null && this.bindings.has(node.bind)) {
+        const list = this.bindings.get(node.bind);
+        const index = list.indexOf(node);
+        if (index >= 0) list.splice(index, 1);
+      }
+      this.events.removeElement(node);
+      this._dynamicEvents.delete(node);
+      if (node.id !== null && node.id !== undefined) {
+        if (this.idIndex.get(node.id) === node) this.idIndex.delete(node.id);
+        if (this._detachedIds.get(node.id) === node) this._detachedIds.delete(node.id);
+      }
+      node._active = false;
+      node._attached = false;
+    };
+    visit(root);
+  }
+
+  _bindDynamicRendererEvents(roots) {
+    if (!this.renderer || typeof this.renderer.bindEvent !== 'function') return;
+    for (const root of roots) {
+      if (!root || root.type !== 'element' || !root._attached) continue;
+      walkElements(root, (node) => {
+        const types = this._dynamicEvents.get(node);
+        if (!types) return;
+        for (const type of types) {
+          try { this.renderer.bindEvent(node, type); } catch (err) {
+            this.logger.error(`Renderer failed to bind DOM event '${type}': ${err?.message ?? err}`);
+          }
+        }
+      });
+    }
+  }
+
+  _rendererRefresh(node) {
+    if (!this.renderer || typeof this.renderer.refreshElement !== 'function') return;
+    try { this.renderer.refreshElement(node); } catch (err) {
+      this.logger.error(`Renderer failed to refresh <${node.tag}>: ${err?.message ?? err}`);
+    }
+  }
+
+  _domRefreshTarget(node) {
+    if (!node._attached || !this.renderer || typeof this.renderer.refreshElement !== 'function') return;
+    let target = node;
+    const hostTag = COMPOSITE_HOST_TAGS[node.tag];
+    if (hostTag) {
+      let parent = node.parent ?? null;
+      while (parent && parent.tag !== hostTag) parent = parent.parent ?? null;
+      if (parent) target = parent;
+    }
+    this._rendererRefresh(target);
+  }
+
+  _registerDetachedTree(root) {
+    walkElements(root, (node) => {
+      if (node.id !== null && node.id !== undefined) this._detachedIds.set(node.id, node);
+    });
+  }
+
+  _resolveInsertItems(parentNode, idOrXml, api, { ignoreIds = new Set() } = {}) {
+    if (typeof idOrXml !== 'string') {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: content must be a string`, { file: this.wrenFile });
+    }
+    const trimmed = idOrXml.trim();
+    if (trimmed.length === 0) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: content must not be empty`, { file: this.wrenFile });
+    }
+    if (trimmed.startsWith('<')) {
+      const nodes = parseUiFragment(trimmed, { file: '<dom>' });
+      if (nodes.length === 0) {
+        throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: content has no elements`, { file: this.wrenFile });
+      }
+      for (const node of nodes) {
+        if (node.type === 'element') {
+          validateUiFragment(node, { file: '<dom>', parentTag: parentNode.tag });
+        }
+      }
+      for (const node of nodes) validateInsertion(parentNode, node, { file: '<dom>' });
+      this._preflightNodes(nodes, { ignoreIds });
+      for (const node of nodes) {
+        if (node.type === 'element') {
+          this._assignUids(node);
+          this._localizeTree(node);
+        }
+      }
+      return nodes;
+    }
+    const existing = this._lookupNode(trimmed);
+    if (!existing) {
+      throw new MosaicError(ErrorCodes.UI_ELEMENT_NOT_FOUND, `${api}: element '${trimmed}' not found`, { file: this.uiFile });
+    }
+    let parent = parentNode;
+    while (parent) {
+      if (parent === existing) {
+        throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: cannot insert '${trimmed}' into itself or its descendant`, { file: this.uiFile });
+      }
+      parent = parent.parent ?? null;
+    }
+    validateInsertion(parentNode, existing, { file: this.uiFile });
+    this._preflightNodes([existing], { ignoreIds });
+    return [existing];
+  }
+
+  _domCreate(tag, id) {
+    const api = 'DOM.create';
+    if (typeof tag !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(tag.trim())) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: tag must be a component name`, { file: this.wrenFile });
+    }
+    if (typeof id !== 'string' || id.trim().length === 0) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: id must be a non-empty string`, { file: this.wrenFile });
+    }
+    const cleanTag = tag.trim();
+    const cleanId = id.trim();
+    const xml = `<${cleanTag} id="${cleanId.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"/>`;
+    const nodes = parseUiFragment(xml, { file: '<dom>' });
+    if (nodes.length !== 1 || nodes[0].type !== 'element') {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: could not create <${cleanTag}>`, { file: this.wrenFile });
+    }
+    const node = validateUiFragment(nodes[0], { file: '<dom>', allowOrphans: true });
+    if (node.id === null) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: <${cleanTag}> does not accept an id attribute`, { file: this.wrenFile });
+    }
+    this._preflightNodes([node]);
+    this._assignUids(node);
+    this._localizeTree(node);
+    node._active = false;
+    node._attached = false;
+    this._registerDetachedTree(node);
+    return node.id;
+  }
+
+  _domCreateFromXml(xml) {
+    const api = 'DOM.createFromXml';
+    if (typeof xml !== 'string' || xml.trim().length === 0) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: xml must be a non-empty string`, { file: this.wrenFile });
+    }
+    const nodes = parseUiFragment(xml, { file: '<dom>' });
+    if (nodes.length !== 1 || nodes[0].type !== 'element') {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: expected a single element fragment`, { file: this.wrenFile });
+    }
+    const node = validateUiFragment(nodes[0], { file: '<dom>', allowOrphans: true });
+    if (node.id === null) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: the root element needs an 'id' attribute`, { file: this.wrenFile });
+    }
+    this._preflightNodes([node]);
+    this._assignUids(node);
+    this._localizeTree(node);
+    node._active = false;
+    node._attached = false;
+    this._registerDetachedTree(node);
+    return node.id;
+  }
+
+  _domInsert(position, parentId, idOrXml, refId) {
+    const api = position === 'append' ? 'DOM.append' : (position === 'prepend' ? 'DOM.prepend' : 'DOM.insertBefore');
+    const parentNode = this._requireNode(parentId, api);
+    let refNode = null;
+    if (position === 'before') {
+      refNode = this._requireNode(refId, api);
+      if (refNode.parent !== parentNode) {
+        throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: '${refId}' is not a child of '${parentId}'`, { file: this.uiFile });
+      }
+    }
+    const items = this._resolveInsertItems(parentNode, idOrXml, api);
+    if (position === 'before' && items.includes(refNode)) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: cannot insert '${refId}' before itself`, { file: this.uiFile });
+    }
+    this._commitInsert(parentNode, items, position, refNode, api);
+  }
+
+  _commitInsert(parentNode, items, position, refNode, api) {
+    const movedElements = items.filter((item) => item.type === 'element');
+    for (const item of movedElements) {
+      let ancestor = parentNode;
+      while (ancestor) {
+        if (ancestor === item) {
+          throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: cannot insert an element into itself or its descendant`, { file: this.uiFile });
+        }
+        ancestor = ancestor.parent ?? null;
+      }
+    }
+    const baseChildren = parentNode.children.filter((child) => !movedElements.includes(child));
+    let index;
+    if (position === 'prepend') {
+      index = 0;
+    } else if (position === 'before') {
+      index = baseChildren.indexOf(refNode);
+      if (index < 0) {
+        throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: reference element is not a child of '${parentNode.id ?? ''}'`, { file: this.uiFile });
+      }
+    } else {
+      index = baseChildren.length;
+    }
+    const newChildren = [...baseChildren.slice(0, index), ...items, ...baseChildren.slice(index)];
+    validateParentChildren(parentNode, newChildren, { file: '<dom>' });
+
+    const parentActive = Boolean(parentNode._active);
+    const movedInfo = movedElements.map((node) => ({
+      node,
+      oldParent: node.parent ?? null,
+      wasActive: Boolean(node._active),
+      wasAttached: Boolean(node._attached),
+    }));
+    const affectedOldParents = new Set();
+    for (const info of movedInfo) {
+      if (info.oldParent && info.oldParent !== parentNode) {
+        const oldIndex = info.oldParent.children.indexOf(info.node);
+        if (oldIndex >= 0) info.oldParent.children.splice(oldIndex, 1);
+        affectedOldParents.add(info.oldParent);
+      }
+    }
+    parentNode.children = newChildren;
+    for (const item of movedElements) item.parent = parentNode;
+
+    if (parentActive) {
+      for (const item of movedElements) {
+        if (!item._active) this._activateSubtree(item, parentNode);
+      }
+    } else {
+      for (const item of movedElements) {
+        if (item._active) this._deactivateSubtree(item);
+        item.parent = parentNode;
+        this._markDetachedTree(item);
+      }
+    }
+
+    if (this.renderer) {
+      for (const info of movedInfo) {
+        if (info.wasAttached) {
+          try { this.renderer.removeSubtreeDom?.(info.node); } catch { /* ignore */ }
+        }
+      }
+      for (const oldParent of affectedOldParents) {
+        if (oldParent._attached) this._rendererRefresh(oldParent);
+      }
+      if (parentActive && parentNode._attached) {
+        const sameParentReorder = movedInfo.some((info) => info.wasAttached && info.oldParent === parentNode);
+        if (sameParentReorder) {
+          this._rendererRefresh(parentNode);
+        } else if (this._isTargetedParent(parentNode)) {
+          const elementItems = items.filter((item) => item.type === 'element');
+          const lastElement = elementItems.length > 0 ? elementItems[elementItems.length - 1] : null;
+          let anchorNode = null;
+          if (lastElement) {
+            const lastIndex = parentNode.children.indexOf(lastElement);
+            anchorNode = parentNode.children.slice(lastIndex + 1).find((child) => child.type === 'element') ?? null;
+          }
+          if (typeof this.renderer.insertSubtrees === 'function') {
+            try { this.renderer.insertSubtrees(parentNode, elementItems, anchorNode); } catch (err) {
+              this.logger.error(`Renderer failed to insert subtree: ${err?.message ?? err}`);
+            }
+          }
+        } else {
+          this._rendererRefresh(parentNode);
+        }
+        this._bindDynamicRendererEvents(movedElements);
+      }
+    }
+  }
+
+  _domReplace(targetId, idOrXml) {
+    const api = 'DOM.replace';
+    const target = this._requireNode(targetId, api);
+    const parent = target.parent;
+    if (!parent) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: '${targetId}' has no parent`, { file: this.uiFile });
+    }
+    const ignoreIds = new Set();
+    walkElements(target, (node) => { if (node.id !== null && node.id !== undefined) ignoreIds.add(node.id); });
+    const items = this._resolveInsertItems(parent, idOrXml, api, { ignoreIds });
+    for (const item of items) {
+      if (item.type !== 'element') continue;
+      let current = item;
+      while (current) {
+        if (current === target) {
+          throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: cannot replace '${targetId}' with itself or its descendant`, { file: this.uiFile });
+        }
+        current = current.parent ?? null;
+      }
+    }
+    const index = parent.children.indexOf(target);
+    if (index < 0) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: '${targetId}' is not a child of its parent`, { file: this.uiFile });
+    }
+    const movedElements = items.filter((item) => item.type === 'element');
+    const baseChildren = parent.children.filter((child) => child !== target && !movedElements.includes(child));
+    const newChildren = [...baseChildren.slice(0, index), ...items, ...baseChildren.slice(index)];
+    validateParentChildren(parent, newChildren, { file: '<dom>' });
+
+    const parentAttached = Boolean(parent._attached);
+    const movedInfo = movedElements.map((node) => ({
+      node,
+      oldParent: node.parent ?? null,
+      wasAttached: Boolean(node._attached),
+    }));
+    const affectedOldParents = new Set();
+    for (const info of movedInfo) {
+      if (info.oldParent && info.oldParent !== parent) {
+        const oldIndex = info.oldParent.children.indexOf(info.node);
+        if (oldIndex >= 0) info.oldParent.children.splice(oldIndex, 1);
+        affectedOldParents.add(info.oldParent);
+      }
+    }
+    parent.children = newChildren;
+    for (const item of movedElements) item.parent = parent;
+    this._deactivateSubtree(target);
+    if (parent._active) {
+      for (const item of movedElements) {
+        if (!item._active) this._activateSubtree(item, parent);
+      }
+    } else {
+      for (const item of movedElements) this._markDetachedTree(item);
+    }
+    if (this.renderer) {
+      for (const info of movedInfo) {
+        if (info.wasAttached) {
+          try { this.renderer.removeSubtreeDom?.(info.node); } catch { /* ignore */ }
+        }
+      }
+      for (const oldParent of affectedOldParents) {
+        if (oldParent._attached) this._rendererRefresh(oldParent);
+      }
+      if (parentAttached) this._rendererRefresh(parent);
+      this._bindDynamicRendererEvents(movedElements);
+    }
+  }
+
+  _domRemove(id) {
+    const api = 'DOM.remove';
+    const target = this._requireNode(id, api);
+    const parent = target.parent;
+    if (!parent) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: '${id}' has no parent`, { file: this.uiFile });
+    }
+    const prospective = parent.children.filter((child) => child !== target);
+    validateParentChildren(parent, prospective, { file: '<dom>' });
+    const targetAttached = Boolean(target._attached);
+    const parentAttached = Boolean(parent._attached);
+    parent.children = prospective;
+    this._deactivateSubtree(target);
+    if (parentAttached) {
+      if (targetAttached && this._isTargetedParent(parent)) {
+        try { this.renderer?.removeSubtreeDom?.(target); } catch (err) {
+          this.logger.error(`Renderer failed to remove subtree: ${err?.message ?? err}`);
+        }
+      } else {
+        this._rendererRefresh(parent);
+      }
+    }
+  }
+
+  _syncNodeValueFromContent(node) {
+    if (!node || node.type !== 'element') return;
+    const schema = COMPONENTS[node.tag];
+    if (!schema || !schema.allowsText) return;
+    if (node.tag === 'checkbox' || node.tag === 'switch') return;
+    const text = textContent(node);
+    if (TEXT_VALUE_TAGS.has(node.tag)) {
+      if (node.bind !== null && this.state.has(node.bind) && this.state.typeOf(node.bind) === 'string') {
+        try { this.state.set(node.bind, text); } catch { /* ignore */ }
+        node.value = this.state.get(node.bind);
+        return;
+      }
+      node.value = text;
+    }
+  }
+
+  _domClear(parentId) {
+    const api = 'DOM.clear';
+    const parent = this._requireNode(parentId, api);
+    validateParentChildren(parent, [], { file: '<dom>' });
+    const attached = Boolean(parent._attached);
+    const oldChildren = parent.children;
+    for (const child of oldChildren) {
+      if (child.type === 'element') this._deactivateSubtree(child);
+    }
+    parent.children = [];
+    this._syncNodeValueFromContent(parent);
+    if (attached) this._domRefreshTarget(parent);
+  }
+
+  _domSetContent(parentId, xml) {
+    const api = 'DOM.setContent';
+    const parent = this._requireNode(parentId, api);
+    if (typeof xml !== 'string') {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: xml must be a string`, { file: this.wrenFile });
+    }
+    const nodes = xml.trim().length === 0 ? [] : parseUiFragment(xml, { file: '<dom>' });
+    const ignoreIds = new Set();
+    for (const child of parent.children) {
+      if (child.type === 'element') {
+        walkElements(child, (node) => { if (node.id !== null && node.id !== undefined) ignoreIds.add(node.id); });
+      }
+    }
+    for (const node of nodes) {
+      if (node.type === 'element') validateUiFragment(node, { file: '<dom>', parentTag: parent.tag });
+    }
+    for (const node of nodes) validateInsertion(parent, node, { file: '<dom>' });
+    validateParentChildren(parent, nodes, { file: '<dom>' });
+    this._preflightNodes(nodes, { ignoreIds });
+    for (const node of nodes) {
+      if (node.type === 'element') {
+        this._assignUids(node);
+        this._localizeTree(node);
+      }
+    }
+    const attached = Boolean(parent._attached);
+    const oldChildren = parent.children;
+    for (const child of oldChildren) {
+      if (child.type === 'element') this._deactivateSubtree(child);
+    }
+    parent.children = nodes;
+    if (attached) {
+      for (const node of nodes) {
+        if (node.type === 'element') this._activateSubtree(node, parent);
+      }
+    } else {
+      for (const node of nodes) {
+        if (node.type === 'element') {
+          node.parent = parent;
+          this._markDetachedTree(node);
+        }
+      }
+    }
+    this._syncNodeValueFromContent(parent);
+    if (attached) {
+      this._domRefreshTarget(parent);
+      this._bindDynamicRendererEvents(nodes);
+    }
+  }
+
+  _domSetText(id, text) {
+    const api = 'DOM.setText';
+    const node = this._requireNode(id, api);
+    const schema = COMPONENTS[node.tag];
+    if (!schema) {
+      throw new MosaicError(ErrorCodes.UI_UNKNOWN_COMPONENT, `Unknown component <${node.tag}>`, { file: this.wrenFile });
+    }
+    if (!schema.allowsText) {
+      throw new MosaicError(ErrorCodes.UI_INVALID_CHILD, `${api}: <${node.tag}> cannot contain text`, {
+        file: this.uiFile,
+        element: elementLabel(node),
+      });
+    }
+    const raw = typeof text === 'string' ? text : String(text ?? '');
+    const trimmed = raw.trim();
+    const elementChildren = (node.children ?? []).filter((child) => child.type === 'element');
+    const newChildren = [];
+    if (trimmed.length > 0) {
+      newChildren.push({ type: 'text', value: trimmed, location: { file: '<dom>', line: null, column: null } });
+    }
+    for (const child of elementChildren) newChildren.push(child);
+    node.children = newChildren;
+    this._syncNodeValueFromContent(node);
+    if (node._attached && this.renderer && typeof this.renderer.updateTextNode === 'function') {
+      try { this.renderer.updateTextNode(node); } catch (err) {
+        this.logger.error(`Renderer failed to update text: ${err?.message ?? err}`);
+      }
+    }
+  }
+
+  _applyAttributeValue(node, value) {
+    if (node.bind !== null && this.state.has(node.bind)) {
+      const expected = BIND_TYPES[node.tag] ?? 'string';
+      if (this.state.typeOf(node.bind) === expected) {
+        try { this.state.set(node.bind, value); } catch { /* ignore */ }
+        node.value = this.state.get(node.bind);
+        if (COLLAPSIBLE.has(node.tag)) node.visible = Boolean(node.value);
+        return;
+      }
+    }
+    node.value = value;
+    if (COLLAPSIBLE.has(node.tag)) node.visible = Boolean(value);
+  }
+
+  _renameNodeId(node, newId, api) {
+    const existing = this.idIndex.get(newId) ?? this._detachedIds.get(newId) ?? null;
+    if (existing && existing !== node) {
+      throw new MosaicError(ErrorCodes.UI_DUPLICATE_ID, `Duplicate id '${newId}': already used in the current screen`, {
+        file: this.uiFile,
+        element: elementLabel(node),
+        attribute: 'id',
+      });
+    }
+    const oldId = node.id;
+    if (oldId !== null && oldId !== undefined) {
+      if (this.idIndex.get(oldId) === node) this.idIndex.delete(oldId);
+      if (this._detachedIds.get(oldId) === node) this._detachedIds.delete(oldId);
+    }
+    node.attrs.id = newId;
+    node.id = newId;
+    if (node._attached) this.idIndex.set(newId, node);
+    else this._detachedIds.set(newId, node);
+    this._domRefreshTarget(node);
+    void api;
+  }
+
+  _setNodeBind(node, newBind, api) {
+    const expected = BIND_TYPES[node.tag] ?? 'string';
+    if (this.state.has(newBind) && this.state.typeOf(newBind) !== expected) {
+      throw new MosaicError(
+        ErrorCodes.UI_STATE_TYPE_MISMATCH,
+        `State '${newBind}' is ${this.state.typeOf(newBind)} and cannot be bound to <${node.tag}> (expects ${expected})`,
+        { file: this.uiFile, element: elementLabel(node), attribute: 'bind' },
+      );
+    }
+    if (node.bind !== null) {
+      if (node._unsubscribe) { try { node._unsubscribe(); } catch { /* ignore */ } node._unsubscribe = null; }
+      const list = this.bindings.get(node.bind);
+      if (list) {
+        const index = list.indexOf(node);
+        if (index >= 0) list.splice(index, 1);
+      }
+    }
+    node.attrs.bind = newBind;
+    node.bind = newBind;
+    if (node._attached) {
+      if (!this.state.has(newBind)) this.state.define(newBind, node.value);
+      node.value = this.state.get(newBind);
+      if (COLLAPSIBLE.has(node.tag)) node.visible = Boolean(node.value);
+      const unsubscribe = this.state.subscribe(newBind, (value) => this._onStateChange(node, value));
+      node._unsubscribe = unsubscribe;
+      this._unsubscribers.push(unsubscribe);
+      if (!this.bindings.has(newBind)) this.bindings.set(newBind, []);
+      this.bindings.get(newBind).push(node);
+      if (this.renderer && typeof this.renderer.updateElement === 'function') {
+        try { this.renderer.updateElement(node, { value: node.value, visible: node.visible }); } catch { /* ignore */ }
+      }
+    }
+    void api;
+  }
+
+  _setNodeHandlerAttr(node, key, value, api) {
+    const type = key === 'on-click' ? 'click' : 'change';
+    const exists = typeof this.engine.hasAppMethod === 'function'
+      ? this.engine.hasAppMethod(`${value}()`)
+      : this.engine.hasMethod(this.appClass, `${value}()`, false);
+    if (!exists) {
+      throw new MosaicError(
+        ErrorCodes.UI_EVENT_HANDLER_NOT_FOUND,
+        `${api}: handler '${value}' is not defined in class ${this.appClass}`,
+        { file: this.uiFile, element: elementLabel(node), attribute: key },
+      );
+    }
+    node.attrs[key] = value;
+    if (key === 'on-click') node.handler = value;
+    else node.changeHandler = value;
+    this.events.remove(node, type);
+    this.events.register(node, type, value);
+    this._domRefreshTarget(node);
+  }
+
+  _domSetAttr(id, key, value) {
+    const api = 'DOM.setAttr';
+    const node = this._requireNode(id, api);
+    if (typeof key !== 'string' || key.length === 0) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: attribute name must be a non-empty string`, { file: this.wrenFile });
+    }
+    const textValue = typeof value === 'string' ? value : String(value ?? '');
+    validateAttrChange(node, key, textValue, { file: node.location?.file ?? '<dom>' });
+    if (node.attrs[key] === textValue) return;
+    if (key === 'id') { this._renameNodeId(node, textValue, api); return; }
+    if (key === 'bind') { this._setNodeBind(node, textValue, api); return; }
+    if (key === 'on-click' || key === 'on-change') { this._setNodeHandlerAttr(node, key, textValue, api); return; }
+    if (key === 'value' && node.parent && ['bottom-nav', 'tabs', 'select', 'radio-group'].includes(node.parent.tag)) {
+      const previous = node.attrs.value;
+      node.attrs.value = textValue;
+      try {
+        validateParentChildren(node.parent, node.parent.children, { file: '<dom>' });
+      } catch (err) {
+        if (previous === undefined) delete node.attrs.value;
+        else node.attrs.value = previous;
+        throw err;
+      }
+    } else {
+      node.attrs[key] = textValue;
+    }
+    if (key === 'to') node.to = textValue;
+    else if (key === 'toggle') node.toggle = textValue;
+    else if (key === 'transition') node.transition = textValue;
+    else if (key === 'selected') node.selected = textValue === 'true';
+    else if (key === 'disabled') node.disabled = textValue === 'true';
+    if ((node.tag === 'checkbox' || node.tag === 'switch') && key === 'checked') {
+      this._applyAttributeValue(node, textValue === 'true');
+    } else if (COLLAPSIBLE.has(node.tag) && key === 'open') {
+      this._applyAttributeValue(node, textValue === 'true');
+    } else if ((node.tag === 'slider' || node.tag === 'progress') && key === 'value') {
+      const numeric = Number(textValue);
+      node.value = numeric;
+      if (node.bind !== null && this.state.has(node.bind) && this.state.typeOf(node.bind) === 'number') {
+        try { this.state.set(node.bind, numeric); } catch { /* ignore */ }
+      }
+    }
+    this._domRefreshTarget(node);
+  }
+
+  _domRemoveAttr(id, key) {
+    const api = 'DOM.removeAttr';
+    const node = this._requireNode(id, api);
+    if (typeof key !== 'string' || key.length === 0) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: attribute name must be a non-empty string`, { file: this.wrenFile });
+    }
+    validateAttrRemoval(node, key, { file: node.location?.file ?? '<dom>' });
+    if (!Object.prototype.hasOwnProperty.call(node.attrs, key)) return;
+    if (key === 'id') {
+      const oldId = node.id;
+      if (oldId !== null && oldId !== undefined) {
+        if (this.idIndex.get(oldId) === node) this.idIndex.delete(oldId);
+        if (this._detachedIds.get(oldId) === node) this._detachedIds.delete(oldId);
+      }
+      delete node.attrs.id;
+      node.id = null;
+      this._domRefreshTarget(node);
+      return;
+    }
+    if (key === 'bind') {
+      if (node._unsubscribe) { try { node._unsubscribe(); } catch { /* ignore */ } node._unsubscribe = null; }
+      if (node.bind !== null && this.bindings.has(node.bind)) {
+        const list = this.bindings.get(node.bind);
+        const index = list.indexOf(node);
+        if (index >= 0) list.splice(index, 1);
+      }
+      delete node.attrs.bind;
+      node.bind = null;
+      this._domRefreshTarget(node);
+      return;
+    }
+    if (key === 'on-click' || key === 'on-change') {
+      const type = key === 'on-click' ? 'click' : 'change';
+      this.events.remove(node, type);
+      delete node.attrs[key];
+      if (key === 'on-click') node.handler = null;
+      else node.changeHandler = null;
+      this._domRefreshTarget(node);
+      return;
+    }
+    delete node.attrs[key];
+    if (key === 'to') node.to = null;
+    else if (key === 'toggle') node.toggle = null;
+    else if (key === 'transition') node.transition = null;
+    else if (key === 'selected') node.selected = false;
+    else if (key === 'disabled') node.disabled = false;
+    if (key === 'open' && COLLAPSIBLE.has(node.tag)) {
+      this._applyAttributeValue(node, false);
+    } else if (key === 'checked' && (node.tag === 'checkbox' || node.tag === 'switch')) {
+      this._applyAttributeValue(node, false);
+    } else if (key === 'value' && (node.tag === 'slider' || node.tag === 'progress')) {
+      const fallback = this._initialValue(node);
+      node.value = fallback;
+      if (node.bind !== null && this.state.has(node.bind) && this.state.typeOf(node.bind) === 'number') {
+        try { this.state.set(node.bind, fallback); } catch { /* ignore */ }
+      }
+    }
+    this._domRefreshTarget(node);
+  }
+
+  _domOn(id, eventName, callback) {
+    const api = 'DOM.on';
+    const node = this._requireNode(id, api);
+    if (typeof eventName !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(eventName)) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: event name must be a DOM event name such as 'click'`, { file: this.wrenFile });
+    }
+    if (typeof callback !== 'string' || callback.length === 0) {
+      throw new MosaicError(ErrorCodes.UI_API_ERROR, `${api}: callback name must be a non-empty string`, { file: this.wrenFile });
+    }
+    const exists = typeof this.engine.hasAppMethod === 'function'
+      ? this.engine.hasAppMethod(`${callback}()`)
+      : this.engine.hasMethod(this.appClass, `${callback}()`, false);
+    if (!exists) {
+      throw new MosaicError(
+        ErrorCodes.UI_EVENT_HANDLER_NOT_FOUND,
+        `${api}: callback '${callback}' is not defined in class ${this.appClass}`,
+        { file: this.wrenFile },
+      );
+    }
+    this.events.remove(node, eventName);
+    this.events.register(node, eventName, callback);
+    let types = this._dynamicEvents.get(node);
+    if (!types) {
+      types = new Set();
+      this._dynamicEvents.set(node, types);
+    }
+    types.add(eventName);
+    if (node._attached && this.renderer && typeof this.renderer.bindEvent === 'function') {
+      try { this.renderer.bindEvent(node, eventName); } catch (err) {
+        this.logger.error(`Renderer failed to bind DOM event '${eventName}': ${err?.message ?? err}`);
+      }
+    }
+  }
+
   // --- error reporting and lifecycle -----------------------------------------------
 
   _report(error) {
@@ -1486,6 +2811,10 @@ export class MosaicRuntime {
 
   /** Tears down DOM, events, subscriptions and the Wren VM. */
   dispose() {
+    for (const unsubscribe of this._platformUnsubscribers) {
+      try { unsubscribe(); } catch { /* ignore */ }
+    }
+    this._platformUnsubscribers = [];
     this._clearBindings();
     this.events.clear();
     if (this._mounted && this.renderer && typeof this.renderer.destroy === 'function') {
@@ -1494,6 +2823,8 @@ export class MosaicRuntime {
     this._mounted = false;
     this._started = false;
     this._pendingAction = null;
+    this._detachedIds.clear();
+    this._dynamicEvents.clear();
     if (this.engine && this.engine.started) this.engine.shutdown();
   }
 }

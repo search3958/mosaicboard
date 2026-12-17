@@ -397,7 +397,7 @@ def main():
             assert page.locator('.demo-links').is_visible()
             link_texts = page.locator('.demo-links a').all_inner_texts()
             for expected in ['Kit', 'Expressive', 'Brand theme', 'Counter', 'Components', 'Navigation & embed',
-                             'Alert dialog', 'HTTP time', 'Showcase']:
+                             'Alert dialog', 'HTTP time', 'Platform & DOM', 'Showcase']:
                 assert expected in link_texts, (expected, link_texts)
             assert page.locator('.demo-links a[aria-current="page"]').inner_text() == 'Counter'
             # The bundled icon stylesheet is loaded locally (offline, no CDN).
@@ -2062,6 +2062,255 @@ def main():
                 'page_reloaded': False,
             }
             i18n_context.close()
+
+            # --- Platform & DOM: Clipboard, Download, Device, Location, Notify, DOM API ---
+            plat_ctx = browser.new_context(
+                viewport=VIEWPORT,
+                permissions=['clipboard-read', 'clipboard-write', 'notifications'],
+            )
+            plat_page = plat_ctx.new_page()
+            plat_errors = []
+            plat_page.on('pageerror', lambda e: plat_errors.append('pageerror: ' + str(e)))
+            plat_page.on('console', lambda m: plat_errors.append('console: ' + m.text) if m.type == 'error' else None)
+            plat_page.goto(BASE + '/web/?app=../examples/platform-dom/manifest.json')
+            plat_page.wait_for_selector('.app-root > .mb-window')
+            assert plat_page.locator('.mb-window-title').inner_text() == 'Platform & DOM'
+            assert_fullscreen(plat_page, 'platform-dom')
+            shoot(plat_page, 'platform-dom.png')
+
+            # Clipboard: real navigator.clipboard write and read, reported through App callbacks.
+            plat_page.locator('[data-mb-id="clipText"]').fill('mosaicboard clipboard E2E')
+            plat_page.locator('[data-mb-id="copyBtn"]').click()
+            plat_page.wait_for_function(
+                "document.querySelector('[data-mb-id=\"clipStatus\"]').textContent === 'Copied to clipboard'", timeout=4000)
+            clip_actual = plat_page.evaluate("async () => { try { return await navigator.clipboard.readText(); } catch (e) { return 'ERR:' + e; } }")
+            assert clip_actual == 'mosaicboard clipboard E2E', clip_actual
+            plat_page.locator('[data-mb-id="clipText"]').fill('')
+            plat_page.locator('[data-mb-id="pasteBtn"]').click()
+            plat_page.wait_for_function(
+                "document.querySelector('[data-mb-id=\"clipStatus\"]').textContent === 'Pasted from clipboard'", timeout=4000)
+            assert plat_page.locator('[data-mb-id="clipText"]').input_value() == 'mosaicboard clipboard E2E'
+
+            # Download: Blob + <a download> with a sanitised filename, and an URL download.
+            plat_page.locator('[data-mb-id="downloadName"]').fill('../../evil:name?.txt')
+            plat_page.locator('[data-mb-id="downloadContent"]').fill('download body E2E')
+            with plat_page.expect_download() as dl_info:
+                plat_page.locator('[data-mb-id="saveTextBtn"]').click()
+            dl = dl_info.value
+            assert dl.suggested_filename == 'evil_name_.txt', dl.suggested_filename
+            with open(dl.path(), encoding='utf-8') as fh:
+                assert fh.read() == 'download body E2E'
+            with plat_page.expect_download() as dl_info2:
+                plat_page.locator('[data-mb-id="saveUrlBtn"]').click()
+            dl2 = dl_info2.value
+            assert dl2.suggested_filename == 'downloaded-sample.txt', dl2.suggested_filename
+            with open(dl2.path(), encoding='utf-8') as fh:
+                assert 'mosaicboard sample file' in fh.read()
+            assert plat_page.locator('[data-mb-id="downloadStatus"]').inner_text() == 'Downloading sample.txt'
+
+            # Device: battery / network / device info JSON and network change events.
+            plat_page.locator('[data-mb-id="batteryBtn"]').click()
+            plat_page.wait_for_function(
+                "document.querySelector('[data-mb-id=\"batteryText\"]').textContent.startsWith('Battery: {')", timeout=4000)
+            battery_json = json.loads(plat_page.locator('[data-mb-id="batteryText"]').inner_text()[len('Battery: '):])
+            assert battery_json['supported'] is True, battery_json
+            assert 0 <= battery_json['level'] <= 1, battery_json
+            assert isinstance(battery_json['charging'], bool), battery_json
+            assert 'chargingTime' in battery_json and 'dischargingTime' in battery_json
+
+            plat_page.locator('[data-mb-id="networkBtn"]').click()
+            network_json = json.loads(plat_page.locator('[data-mb-id="networkText"]').inner_text()[len('Network: '):])
+            assert network_json['online'] is True, network_json
+            for key in ['effectiveType', 'downlink', 'rtt', 'saveData']:
+                assert key in network_json, network_json
+
+            plat_page.locator('[data-mb-id="infoBtn"]').click()
+            info_json = json.loads(plat_page.locator('[data-mb-id="infoText"]').inner_text()[len('Info: '):])
+            assert 'HeadlessChrome' in info_json['userAgent'] or 'Chrome' in info_json['userAgent'], info_json
+            assert info_json['viewportWidth'] == VIEWPORT['width'] and info_json['viewportHeight'] == VIEWPORT['height'], info_json
+            assert info_json['screenWidth'] > 0 and info_json['screenHeight'] > 0
+            assert info_json['devicePixelRatio'] >= 1
+            assert isinstance(info_json['timezone'], str) and len(info_json['timezone']) > 0
+            assert isinstance(info_json['platform'], str) and isinstance(info_json['language'], str)
+
+            plat_page.locator('[data-mb-id="listenNetworkBtn"]').click()
+            assert plat_page.locator('[data-mb-id="networkEventText"]').inner_text() == 'Network changes: listening'
+            plat_page.evaluate("() => window.dispatchEvent(new Event('offline'))")
+            plat_page.wait_for_function(
+                "document.querySelector('[data-mb-id=\"networkEventText\"]').textContent.includes('\\\"offline\\\"')", timeout=3000)
+            offline_json = json.loads(plat_page.locator('[data-mb-id="networkEventText"]').inner_text()[len('Network event: '):])
+            assert offline_json['event'] == 'offline', offline_json
+            assert 'online' in offline_json and 'effectiveType' in offline_json
+            plat_page.evaluate("() => navigator.connection && navigator.connection.dispatchEvent(new Event('change'))")
+            plat_page.wait_for_function(
+                "document.querySelector('[data-mb-id=\"networkEventText\"]').textContent.includes('\\\"connectionchange\\\"')", timeout=3000)
+
+            # Location: getters + assign/replace/open through the navigation hook (no real page change).
+            plat_page.locator('[data-mb-id="refreshLocationBtn"]').click()
+            assert plat_page.locator('[data-mb-id="locHref"]').inner_text().startswith('href: ' + BASE)
+            assert '/web/' in plat_page.locator('[data-mb-id="locPath"]').inner_text()
+            assert '?app=' in plat_page.locator('[data-mb-id="locSearch"]').inner_text()
+            assert plat_page.locator('[data-mb-id="locHash"]').inner_text() == 'hash: '
+            plat_page.evaluate("""() => {
+                window.__navLog = [];
+                window.mosaicboard.platform.setNavigateHook((req) => { window.__navLog.push(req); return false; });
+            }""")
+            before_url = plat_page.url
+            plat_page.locator('[data-mb-id="locationTarget"]').fill('https://example.com/e2e-location')
+            for btn in ['assignBtn', 'replaceBtn', 'openTabBtn', 'openSameBtn']:
+                plat_page.locator(f'[data-mb-id="{btn}"]').click()
+            nav_log = plat_page.evaluate("() => window.__navLog")
+            assert [entry['action'] for entry in nav_log] == ['assign', 'replace', 'open', 'open'], nav_log
+            assert all(entry['url'] == 'https://example.com/e2e-location' for entry in nav_log), nav_log
+            assert nav_log[2]['newTab'] is True and nav_log[3]['newTab'] is False, nav_log
+            # relative path resolves against the current page URL
+            plat_page.locator('[data-mb-id="locationTarget"]').fill('/relative/path?x=1#h')
+            plat_page.locator('[data-mb-id="assignBtn"]').click()
+            nav_log = plat_page.evaluate("() => window.__navLog")
+            assert nav_log[-1] == {'action': 'assign', 'url': BASE + '/relative/path?x=1#h', 'newTab': False}, nav_log[-1]
+            assert plat_page.url == before_url, 'the navigation hook prevented a real page change'
+
+            # Web notifications: permission, requestPermission result, show success callback.
+            plat_page.locator('[data-mb-id="permissionBtn"]').click()
+            perm_before = plat_page.locator('[data-mb-id="permissionText"]').inner_text()
+            assert perm_before in ('Permission: default', 'Permission: denied', 'Permission: granted', 'Permission: unsupported'), perm_before
+            plat_page.locator('[data-mb-id="requestPermissionBtn"]').click()
+            plat_page.wait_for_function(
+                "document.querySelector('[data-mb-id=\"permissionText\"]').textContent === 'Permission: granted'", timeout=4000)
+            assert plat_page.locator('[data-mb-id="notifyStatus"]').inner_text() == 'Permission result: granted'
+            plat_page.locator('[data-mb-id="notifyBtn"]').click()
+            plat_page.wait_for_function(
+                "document.querySelector('[data-mb-id=\"notifyStatus\"]').textContent === 'Notification shown'", timeout=4000)
+
+            # Dynamic DOM: every operation reflects into the real DOM with M3 styling.
+            def dyn_children():
+                return plat_page.evaluate("""() => [...document.querySelector('[data-mb-id="dynamicArea"]').children]
+                    .map((el) => el.getAttribute('data-mb-id'))""")
+            assert dyn_children() == ['initialItem'], dyn_children()
+            plat_page.evaluate("""() => {
+                window.__initialEl = document.querySelector('[data-mb-id="initialItem"]');
+                window.__editableEl = document.querySelector('[data-mb-id="editableText"]');
+            }""")
+
+            plat_page.locator('[data-mb-id="createBtn"]').click()
+            plat_page.wait_for_selector('[data-mb-id="dynamicArea"] > [data-mb-id="createdText"]')
+            assert plat_page.locator('[data-mb-id="createdText"]').inner_text() == 'Created by DOM.create'
+            assert plat_page.locator('[data-mb-id="createdText"]').get_attribute('data-mb-component') == 'text'
+            assert 'Created and appended: createdText' in plat_page.locator('[data-mb-id="treeInfo"]').inner_text()
+            assert dyn_children() == ['initialItem', 'createdText']
+
+            plat_page.locator('[data-mb-id="prependBtn"]').click()
+            plat_page.wait_for_selector('[data-mb-id="prepended"]')
+            assert dyn_children() == ['prepended', 'initialItem', 'createdText'], dyn_children()
+            assert plat_page.locator('[data-mb-id="prepended"]').inner_text() == 'Prepended (prepend)'
+
+            plat_page.locator('[data-mb-id="insertBeforeBtn"]').click()
+            plat_page.wait_for_selector('[data-mb-id="beforeBtn"]')
+            assert dyn_children() == ['prepended', 'beforeBtn', 'initialItem', 'createdText'], dyn_children()
+            before_style = plat_page.evaluate("""() => {
+                const el = document.querySelector('[data-mb-id="beforeBtn"]');
+                const r = el.getBoundingClientRect();
+                const cs = getComputedStyle(el);
+                return { cls: el.className, radius: parseFloat(el.style.borderRadius || cs.borderTopLeftRadius),
+                         height: r.height, width: r.width, text: el.textContent, tag: el.tagName };
+            }""")
+            assert 'mb-button' in before_style['cls'] and 'mb-button-tonal' in before_style['cls'], before_style
+            assert before_style['tag'] == 'BUTTON' and before_style['text'] == 'Before initial', before_style
+            # M3 pill radius is capped at half of the long side for dynamically created buttons too.
+            assert 0 < before_style['radius'] <= max(before_style['width'], before_style['height']) / 2 + 1.01, before_style
+            assert before_style['radius'] < 999, before_style
+            plat_page.locator('[data-mb-id="beforeBtn"]').click()
+            plat_page.wait_for_function(
+                "document.querySelector('[data-mb-id=\"treeInfo\"]').textContent === 'beforeBtn clicked'", timeout=3000)
+
+            plat_page.locator('[data-mb-id="domReplaceBtn"]').click()
+            plat_page.wait_for_selector('[data-mb-id="replacedBadge"]')
+            assert dyn_children() == ['replacedBadge', 'beforeBtn', 'initialItem', 'createdText'], dyn_children()
+            assert plat_page.locator('[data-mb-id="prepended"]').count() == 0
+            assert plat_page.locator('[data-mb-id="replacedBadge"]').inner_text() == 'Replaced badge'
+            assert plat_page.locator('[data-mb-id="replacedBadge"]').get_attribute('data-mb-component') == 'badge'
+
+            plat_page.locator('[data-mb-id="removeBtn"]').click()
+            plat_page.wait_for_selector('[data-mb-id="createdText"]', state='detached')
+            assert dyn_children() == ['replacedBadge', 'beforeBtn', 'initialItem'], dyn_children()
+
+            plat_page.locator('[data-mb-id="inspectBtn"]').click()
+            inspect_text = plat_page.locator('[data-mb-id="treeInfo"]').inner_text()
+            assert 'exists(initialItem)=true' in inspect_text and 'parent=dynamicArea' in inspect_text, inspect_text
+            assert 'children=["replacedBadge","beforeBtn","initialItem"]' in inspect_text, inspect_text
+
+            plat_page.locator('[data-mb-id="clearBtn"]').click()
+            plat_page.wait_for_function(
+                "document.querySelector('[data-mb-id=\"dynamicArea\"]').children.length === 0", timeout=3000)
+            assert plat_page.evaluate("() => !window.__initialEl.isConnected")
+            assert plat_page.locator('[data-mb-id="initialItem"]').count() == 0
+
+            plat_page.locator('[data-mb-id="setContentBtn"]').click()
+            plat_page.wait_for_selector('[data-mb-id="c2"]')
+            assert dyn_children() == ['c1', 'c2'], dyn_children()
+            assert plat_page.locator('[data-mb-id="c1"]').inner_text() == 'First (setContent)'
+            assert plat_page.locator('[data-mb-id="c2"]').inner_text() == 'Second (setContent)'
+            assert 'children: ["c1","c2"]' in plat_page.locator('[data-mb-id="treeInfo"]').inner_text()
+            plat_page.locator('[data-mb-id="inspectBtn"]').click()
+            assert 'exists(initialItem)=false' in plat_page.locator('[data-mb-id="treeInfo"]').inner_text()
+
+            # Attributes: setAttr rebuilds the widget through the renderer, removeAttr restores it.
+            plat_page.locator('[data-mb-id="setAttrBtn"]').click()
+            plat_page.wait_for_function(
+                "document.querySelector('[data-mb-id=\"styleBtn\"]').classList.contains('mb-button-elevated')", timeout=3000)
+            style_state = plat_page.evaluate("""() => {
+                const el = document.querySelector('[data-mb-id="styleBtn"]');
+                return { disabled: el.disabled, aria: el.getAttribute('aria-disabled'), cls: el.className };
+            }""")
+            assert style_state['disabled'] is True and style_state['aria'] == 'true', style_state
+            assert style_state['cls'].count('mb-button-elevated') == 1, style_state
+            assert plat_page.locator('[data-mb-id="attrInfo"]').inner_text() == 'variant=elevated disabled=true'
+            plat_page.locator('[data-mb-id="removeAttrBtn"]').click()
+            plat_page.wait_for_function(
+                "document.querySelector('[data-mb-id=\"styleBtn\"]').disabled === false", timeout=3000)
+            assert plat_page.locator('[data-mb-id="attrInfo"]').inner_text() == 'variant=elevated disabled='
+            # The event handler still works after the element was rebuilt by setAttr.
+            plat_page.locator('[data-mb-id="styleBtn"]').click()
+            plat_page.wait_for_function(
+                "document.querySelector('[data-mb-id=\"attrInfo\"]').textContent === 'styleBtn clicked while enabled'", timeout=3000)
+
+            # Text updates: setText / getText reflect in the mounted DOM.
+            plat_page.locator('[data-mb-id="textBtn"]').click()
+            plat_page.wait_for_function(
+                "document.querySelector('[data-mb-id=\"editableText\"]').textContent === 'Updated text #1'", timeout=3000)
+            assert plat_page.locator('[data-mb-id="textInfo"]').inner_text() == 'getText=Updated text #1'
+            assert plat_page.evaluate("() => document.querySelector('[data-mb-id=\"editableText\"]') === window.__editableEl"), 'text updates preserve the DOM node'
+            plat_page.locator('[data-mb-id="textBtn"]').click()
+            plat_page.wait_for_function(
+                "document.querySelector('[data-mb-id=\"editableText\"]').textContent === 'Updated text #2'", timeout=3000)
+
+            # Dynamic event binding: click and input handlers attached with DOM.on.
+            plat_page.locator('[data-mb-id="addEventBtn"]').click()
+            plat_page.wait_for_selector('[data-mb-id="dynOnBtn"]')
+            assert plat_page.locator('[data-mb-id="dynEventStatus"]').inner_text() == 'Bound click and input'
+            plat_page.locator('[data-mb-id="dynOnBtn"]').click()
+            plat_page.wait_for_function(
+                "document.querySelector('[data-mb-id=\"dynEventStatus\"]').textContent === 'dynOnBtn clicked'", timeout=3000)
+            plat_page.locator('[data-mb-id="dynOnInput"]').fill('hello')
+            plat_page.wait_for_function(
+                "document.querySelector('[data-mb-id=\"dynEventStatus\"]').textContent === 'input: hello'", timeout=3000)
+            shoot(plat_page, 'platform-dom-dom.png')
+            assert plat_errors == [], plat_errors
+            results['platform_dom'] = {
+                'clipboard': clip_actual,
+                'downloads': [dl.suggested_filename, dl2.suggested_filename],
+                'battery': battery_json,
+                'network': network_json,
+                'device_info_keys': sorted(info_json.keys()),
+                'network_events': [offline_json['event'], 'connectionchange'],
+                'navigation_hook': [entry['action'] for entry in nav_log],
+                'notify': 'Notification shown',
+                'dom_children_after_setContent': dyn_children(),
+                'dynamic_button_radius': before_style['radius'],
+                'attr_after_remove': plat_page.locator('[data-mb-id="attrInfo"]').inner_text(),
+                'dynamic_events': 'input: hello',
+            }
+            plat_ctx.close()
 
             # --- Reduced motion: same flows, no animation ---------------------------------
             reduced = browser.new_context(viewport=VIEWPORT, reduced_motion='reduce')

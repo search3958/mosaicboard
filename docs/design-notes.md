@@ -22,8 +22,8 @@
   - 必要だった対応: `System.clock()` が POSIX `clock()` を使うため `-D_WASI_EMULATED_PROCESS_CLOCKS -lwasi-emulated-process-clocks` をリンク。
   - wasm 向けに `WREN_COMPUTED_GOTO=0`、optional の `meta` / `random` モジュールは無効化（`WREN_OPT_META=0`, `WREN_OPT_RANDOM=0`）。
   - 32-bit の wasm でも既定の NaN tagging はそのまま動作した。
-  - 生成物: `wren/dist/mosaicboard-wren.wasm` 約 420 KB（リポジトリに同梱）。
-  - wasm の import は `env` の 4 関数（ホスト通信用）と `wasi_snapshot_preview1` の `clock_time_get` / `poll_oneoff` のみ。JS 側で小さく実装しており、CDN や外部ネットワーク接続は不要。
+  - 生成物: `wren/dist/mosaicboard-wren.wasm` 約 437 KB（リポジトリに同梱）。
+  - wasm の import は `env` の 5 関数（`mb_host_output` / `mb_host_error` / `mb_host_ui` / `mb_host_http` / `mb_host_web`）と `wasi_snapshot_preview1` の `clock_time_get` / `poll_oneoff` のみ。JS 側で小さく実装しており、CDN や外部ネットワーク接続は不要。
 - no_std 相当への示唆（未実装・調査のみ）:
   - アロケータは `WrenConfiguration.reallocateFn` で差し替え可能。
   - VM コアはファイル I/O や標準出力を直接呼ばない（`writeFn`/`errorFn` コールバック）。
@@ -56,12 +56,14 @@ Renderer インターフェース ──▶ renderer/web/web-renderer.js（DOM �
 | `core/state.js` | Runtime 所有の Key-Value 状態。型検査（string/number/boolean）、未定義参照エラー、値が変わった時だけ購読者へ通知。 |
 | `core/events.js` | (要素オブジェクト, イベント種別) 単位のイベント表。重複登録防止、要素削除・画面切替時の解除。 |
 | `core/http.js` | `HTTP.get` のホスト側実装。`fetch` GET、15 秒タイムアウト、非 2xx / ネットワークエラーの正規化。 |
-| `core/wren-engine.js` | 公式 Wren VM (wasm) との文字列受け渡し、UI/HTTP API ブリッジ、Wren エラーの構造化。 |
-| `core/runtime.js` | manifest 読み込み、起動、状態・イベント・Wren・Renderer の接続、画面遷移・履歴・埋め込み・HTTP 完了処理、エラー報告。DOM 非依存。 |
-| `renderer/web/web-renderer.js` | UI ツリーを DOM へ変換。ネイティブ要素へのマッピング、入力同期、対象要素のみ更新、独自モーダルダイアログ、各ウィジェット（リスト / アコーディオン / プルダウン / サイドバー / FAB / タブ / 写真付きカード / 独自チェック・ラジオ・スイッチ）、コンテナ拡大遷移。 |
+| `core/platform.js` | Web プラットフォーム API の純粋関数（`sanitizeFilename` / `defaultMimeType` / `resolveNavigationUrl` / 正規化関数）、共有 op コード `WEB_OPS`、ヘッドレス実装。 |
+| `core/wren-engine.js` | 公式 Wren VM (wasm) との文字列受け渡し、UI/HTTP/Web API ブリッジ、Wren エラーの構造化。 |
+| `core/runtime.js` | manifest 読み込み、起動、状態・イベント・Wren・Renderer の接続、画面遷移・履歴・埋め込み・HTTP 完了処理、プラットフォーム API と動的 DOM 操作、エラー報告。DOM 非依存。 |
+| `renderer/web/web-renderer.js` | UI ツリーを DOM へ変換。ネイティブ要素へのマッピング、入力同期、対象要素のみ更新、独自モーダルダイアログ、各ウィジェット（リスト / アコーディオン / プルダウン / サイドバー / FAB / タブ / 写真付きカード / 独自チェック・ラジオ・スイッチ）、コンテナ拡大遷移。動的 DOM 用の `refreshElement` / `insertSubtrees` / `removeSubtreeDom` / `bindEvent` / `updateTextNode` を持つ。 |
+| `renderer/web/web-platform.js` | ブラウザ実装のプラットフォームサービス（Clipboard / Download / Device / Location / Notification）。遷移フック `setNavigateHook` を備える。 |
 | `renderer/web/theme.js` | ブランドカラーから Material 3 のトーンを導出する純粋関数と CSS 変数の適用。DOM 非依存（単体テスト対象）。 |
 | `renderer/web/motion.js` | Web Animations API によるモーション（遷移・展開・フェード・リップル・チェック描画）。`prefers-reduced-motion` を尊重。 |
-| `wren/bridge.c` | C ブリッジ。VM 生成、`UI` / `HTTP` foreign static メソッド、`mb_wren_*` エクスポート。 |
+| `wren/bridge.c` | C ブリッジ。VM 生成、`UI` / `Storage` / `HTTP` / `I18n` / `Clipboard` / `Download` / `Device` / `Location` / `Notify` / `DOM` foreign static メソッド、`mb_wren_*` エクスポート。新型は `mb_host_web(op, a..e, out, outCap)` に集約。 |
 | `web/app.js`, `web/index.html`, `web/style.css` | ブラウザ起動用シェル（Examples ▾ ランチャー、Material 3 Expressive の CSS）。`?app=` で manifest を指定。 |
 
 Renderer は UI ファイルも Wren も解析しない。Runtime は DOM に触れない。他プラットフォーム向け Renderer は
@@ -301,7 +303,7 @@ class HTTP {
 - **Phase 4 Android Renderer**（Kotlin + Jetpack Compose、JNI での Wren VM 組み込み、実機テスト）: 未実装。
 - **Phase 5 iOS Renderer**（SwiftUI、C ブリッジ、実機テスト）: 未実装。
 - **no_std 環境**: 未実装（上記 1 節に調査メモのみ）。
-- **Phase 6 拡張の残り**: 動的リスト生成、`Platform.*` API、画面遷移パラメータ渡し、画像以外のアセット管理は未実装（画面遷移アニメーション・永続化は Web Renderer のみ実装済み。`Storage` のネイティブ実装は未着手）。
+- **Phase 6 拡張の残り**: 汎用 `Platform.*` API、画面遷移パラメータ渡し、画像以外のアセット管理は未実装（画面遷移アニメーション・永続化・プラットフォーム API・動的 DOM は Web のみ実装済み）。
 - 遷移アニメーションの戻り先は新規マウントだが、履歴に保存したスクロール位置を復元する。ウィンドウ内の複数 `.mb-scroll` は DOM 順で対応付けている。
 - アニメーションは Web Animations API と CSS transition に依存。`prefers-reduced-motion: reduce` では即時反映。他ブラウザ（Safari / Firefox）とモバイル実機での挙動は未検証（`clip-path` の keyframe 補間、SVG `stroke-dasharray` の補間、`inert` は特に未確認）。
 - 多言語はフラットな key→文字列 JSON のみ。複数形・補間・RTL・日付/数値書式は未対応。
@@ -310,8 +312,8 @@ class HTTP {
 - `<tab panel="...">` のパネル開閉は Renderer が所有するため、同じパネルを Wren の `UI.show`/`UI.hide` と併用すると状態がずれる可能性がある（併用しない前提）。
 - `sidebar` は `window` 直下、`fab` は `window` 直下（右下固定）に置く前提。埋め込みウィンドウ内の `sidebar` はそのウィンドウ内に重なる。
 - 埋め込み画面は UI ファイルのみを持ち、エントリーの `App` クラスのロジックと状態を共有する（埋め込み専用 Wren・独立状態は未対応）。
-- Wren からの動的要素生成・削除は無し（固定ツリーに対する値変更・表示切替・画面遷移・埋め込みのみ）。
-- 属性の動的変更（例: placeholder を後から変える）は未対応（Renderer は `attrs` パッチを拒否）。
+- 動的 DOM（`DOM.*`）は Web 実装のみ。`<embed>` の動的追加、`tab` / `option` / `radio` 単体の `DOM.create`（id 属性を持てないため）、属性パッチの差分適用（`setAttr` は対象 DOM の再構築で反映）は未対応・対象外です。
+- プラットフォーム API（`Clipboard` / `Download` / `Device` / `Location` / `Notify`）は Web 実装のみで、ネイティブ（Android / iOS）は後続です。Node は安全なヘッドレス実装です。
 - テキストのリッチ表現（子要素混在・インライン書式）は無し。
 - HTTP は GET のみ。リクエストヘッダー指定、POST 等、キャンセル API は未実装。ブラウザの CORS ポリシーに従う。公開 API は外部サービスのため可用性は保証されない（timeapi.io のように断続的に 502 を返すサービスもあった）。
 - 画像 `src` の存在確認は起動時に行わない（ブラウザの読み込み成否に委ねる）。
@@ -321,7 +323,7 @@ class HTTP {
 
 ## 11. テストと検証結果
 
-- 単体テスト: Node 22 の `node --test tests/*.test.mjs`、**140 件すべてパス**（新規 `i18n.test.mjs` 10 件、`transitions.test.mjs` 3 件を含む）。
+- 単体テスト: Node 22 の `node --test tests/*.test.mjs`、**180 件すべてパス**（新規 `platform.test.mjs` 15 件、`dom.test.mjs` 15 件を含む）。
   - `parser.test.mjs` — 正常解析、終了タグ不一致、未閉鎖、属性構文、エンティティ、コメント、構造エラー
   - `validator.test.mjs` — 未定義コンポーネント/属性、属性値、id 重複、ルート/子規則
   - `state.test.mjs` — 定義/取得/更新、通知の抑制、購読解除、未定義・型不一致エラー
@@ -337,6 +339,8 @@ class HTTP {
   - `i18n.test.mjs`（10 件） — manifest の `defaultLocale`/`locales`、`@string/key` 展開、`detectLocale`、`I18nCatalog` のフォールバック・未知ロケール、リソース検証、実行時の自動選択と Wren `I18n` API、セレクト連動、エラーコード、kit の英語/日本語とライブ切替
   - `transitions.test.mjs`（3 件） — 前進時の遷移モードとスクロール位置の履歴記録、戻り時のモード（fullscreen/instant）再現とスクロール復元、失敗した戻りでの履歴維持
   - `motion.test.mjs`（10 件） — 画面遷移のイージング（開く・閉じる・smooth / fullscreen の全レイヤーが `cubic-bezier(0.65, 0.29, 0.01, 1)`）、`radiusCap()`（長辺 / 2 の上限・未知値・負値）、キャップ済み角丸のモーフィング幾何、光学カーソルの点滅停止と 700ms 後の再開（`createCaretBlinker()`・フェイクタイマー）、プルダウンのスタイル契約（外枠 padding 0 / 項目角丸 0 / 選択行に背景なし・チェックのみ）、`.mb-caret-typing` の `animation: none`
+  - `platform.test.mjs`（15 件） — `sanitizeFilename`（パス・予約文字・制御文字・Windows 予約名・長さ上限）、`defaultMimeType`、URL スキーム検証と相対 URL 解決、JSON 正規化、ヘッドレス実装、Clipboard の成功／失敗コールバック、Download のサニタイズ・MIME・相対 URL・`javascript:` 拒否、Device の battery / network / info / onNetworkChange と `dispose` 解除、Location の各 getter と assign / replace / open（遷移フック・相対 URL 解決・`newTab`）、`Notify` の permission / requestPermission / show 成功・失敗、0/1 引数コールバックと未定義コールバック
+  - `dom.test.mjs`（15 件） — `DOM.create` / `createFromXml`（未知タグ・必須属性・rootOnly・id 不可要素・重複 id・`radius` 拒否、detached の orphan 許容と nested orphan 拒否）、append / prepend / insertBefore の順序とハンドラ、親子規則・重複 id の拒否、値リストウィジェットの value 重複、replace（同一 id 再利用）・remove、clear / setContent（XML・テキスト・leaf・childrenOnly 制約）、事前検証（ハンドラ不在・bind 型衝突）、setAttr / getAttr / removeAttr（`variant` / `disabled` / `placeholder` / id 変更 / on-click 変更 / bind 張り替え / `radius`・必須属性拒否）、setText / getText（bind 同期）、DOM.on（click / input / 差し替え / 未定義コールバック）、サブツリー削除時のイベント・購読解除
 - ブラウザ E2E（Chromium headless + Playwright、`tests/e2e/browser_check.py`、全項目パス）:
   - 全画面ウィンドウ: `.app-root > .mb-window` がビューポート全体（例: 960×720、x=0、y=0）を覆うこと
   - ランチャー: **Examples ▾** を開閉でき、各 Example へのリンクと現在ページのハイライトがあること
@@ -351,8 +355,9 @@ class HTTP {
   - Brand theme: `theme.primary`（`#B24A00`）がボタン背景 `rgb(178, 74, 0)`・タブ・チェック・FAB に反映され、トーンが既定と異なること
   - Kit: ツールバー / ボタングループ / アイコン / ボトムナビ / ボトムシート / チャットバブル / 並び替えリストの描画、アイコンがローカル CSS の mask で描かれ CDN を参照しないこと、ボタンサイズの高さ階段（32/40/48/56/64px）・`aria-pressed`・`disabled`・アイコンオンリーボタンの `aria-label`、ボトムナビがウィンドウ下端に固定されること、チャットの左右寄せと時刻および**バブルの色（受信 = Primary Container / 送信 = Primary・影なし）**、数値カウンタの上下方向フェードとゴースト除去、ドラッグ／`Alt+↑↓` の並び替えと `bind`/`on-change`、ボトムシートのスライド・スクリム・Escape・外側タップ・`inert`・開閉イージング、トーストの拡大＋ブラー・アクション実行・自動消滅、`Storage` の保存→リロード復元とキー名前空間、**smooth アラートの移動＋長辺スケール＋クロップ・背後画面が縮小しないこと・内容の同時開始**、**ダイアログを OK / Enter / Escape / スクリムで閉じた後にトリガーの文字が `opacity 1` / `filter: none` で残ること**、fullscreen の `translateX(50%)`＋左半分クロップと旧画面の `translateX(-50%)` スライド、**戻りでの fullscreen / instant 維持**、**ヘッダー戻る／UI.back のスクロール位置復元**、`caret="smooth"` の追従と IME 中のフォールバック、**入力中は `animation: none` で点滅が止まり、1000ms 後に `mb-caret-blink` へ戻ること**
   - 遷移の詳細（E2E 追加分）: smooth の**背後のブラーなし（`backdrop: none`）・旧画面の `scale(1)→scale(0.94)`・新画面の `translate(dx,dy) scale(s)`（長辺比）＋ローカルクロップの幾何一致・内容アニメーションの delay 0 / 同一 startTime**、戻り時の**子縮小・背景復帰（0.94→1）・スクリム・内容ブラーの同一 duration/easing/startTime**、ヘッダー戻る／`UI.back()` の**スクロール位置復元**、fullscreen の旧画面 `translateX(-50%)`、**戻りでの fullscreen / instant モード維持**、smooth アラートの**移動＋拡大（scale < 0.8）・背後画面が縮小しないこと**、**Material 2 風プルダウンの角丸 20px / shadow / 外枠余白 0 / 項目 48px・角丸 0 / メニュー幅＝項目幅 / 全幅ホバー / 選択色なし・チェックのみ**、カード内スクロールの padding 保持と画面直下スクロールの二重余白解消、スネークスピナー（SVG・`stroke-dasharray`・`border 0px`）、チャットバブルとカードの影、tonal 多用（outlined 0）、**ja-JP ロケール自動選択と kit ライブ切替**
+  - Platform & DOM（E2E 追加分）: 実ブラウザのクリップボード（`navigator.clipboard.readText()` で内容一致、ペーストで textarea に反映）、Download の `expect_download`（`../../evil:name?.txt` → `evil_name_.txt`、本文一致、相対 URL の `downloaded-sample.txt`）、Device の battery / network / info JSON、offline / connectionchange イベント、Location の getter と遷移フック（assign / replace / open（newTab true/false）、相対 URL を current URL 基準で解決、ページ遷移なし）、通知の permission → requestPermission（granted）→ show（`Notification shown`）、動的 DOM の create+append / prepend / insertBefore / replace / remove / clear / setContent / inspect（`data-mb-id` と順序、実際の DOM ノード）、追加ボタンの Material 3 ピル角丸キャップ（長辺 / 2 上限）、setAttr による再構築（`mb-button-elevated`・`disabled`/`aria-disabled`）と removeAttr、再構築後もクリックハンドラが動くこと、setText / getText と DOM ノード同一性、DOM.on の click / input
   - Reduced motion: `reduced_motion='reduce'` のコンテキストでインジケータのアニメーションが 0 件、遷移中クラスが付かず、show/hide が即時に `hidden` になること
-  - スクリーンショット: `docs/screenshots/`（`expressive.png`, `expressive-motion.png`, `expressive-controls.png`, `expressive-details.png`, `expressive-accordion.png`, `expressive-sidebar.png`, `expressive-fab.png`, `expressive-select.png`, `brand-theme.png`, `counter.png`, `showcase.png`, `showcase-dialog.png`, `showcase-settings.png`, `components.png`, `components-controls.png`, `dialog.png`, `navigation.png`, `navigation-details.png`, `http-time-local.png`, `http-time.png`, `error-parse.png`, `error-handler.png`, `error-runtime.png`）
+  - スクリーンショット: `docs/screenshots/`（`expressive.png`, `expressive-motion.png`, `expressive-controls.png`, `expressive-details.png`, `expressive-accordion.png`, `expressive-sidebar.png`, `expressive-fab.png`, `expressive-select.png`, `brand-theme.png`, `counter.png`, `showcase.png`, `showcase-dialog.png`, `showcase-settings.png`, `components.png`, `components-controls.png`, `dialog.png`, `navigation.png`, `navigation-details.png`, `http-time-local.png`, `http-time.png`, `platform-dom.png`, `platform-dom-dom.png`, `error-parse.png`, `error-handler.png`, `error-runtime.png`）
 - スクリーンショット取得環境: Chromium headless はシステムライブラリ不足のため、Debian trixie の必要ライブラリをワークスペース側に展開して `LD_LIBRARY_PATH` で読み込ませた。リポジトリ本体の動作には関係しない。
 - 公開時間 API の検証メモ: `timeapi.io` は断続的に 502（CORS ヘッダー無し）を返してブラウザで失敗することを確認、`worldtimeapi.org` / `worldclockapi.com` はこの環境から到達不可。`clockoftheworld.com` は Chromium から繰り返し取得成功できたため採用した。
 
@@ -507,3 +512,52 @@ class HTTP {
 - **エラー**: リソース欠落は `LOCALE_NOT_FOUND`、JSON 不正・非オブジェクト・非文字列値は `LOCALE_INVALID`、未対応ロケールへの `setLocale` は `UI_API_ERROR`（`I18n.setLocale: unknown locale 'fr' (available: en, ja)`）。未知のキーは既定ロケールにフォールバックし、それでも無ければ `@string/key`（`I18n.t` はキー名）をそのまま返す。
 - **デモ**: `examples/kit` に `locales/en.json` / `locales/ja.json` と「言語 / Language」カード（`<select id="language">` → `languageChanged()` → `I18n.setLocale`）を置いた。E2E は `locale='ja-JP'` のコンテキストで自動選択・画面遷移後の維持・プルダウンでの英語⇔日本語ライブ切替（リロードなし）を確認する。
 - **限界**: フラットな key→string のみで、複数形（plurals）・プレースホルダ補間・RTL・日付/数値フォーマット・翻訳のフォールバックチェーン（`ja-JP` → `ja` の先の地域差）は未実装。`@string/key` は文字列属性とテキストのみで、`icon` 名や `value` など列挙値・識別子は翻訳しない。
+
+## 18. Web プラットフォーム API（Clipboard / Download / Device / Location / Notify）
+
+### ブリッジと op コード
+
+- Wren 側の foreign static メソッドは 1 つの host import `mb_host_web(op, a..e, out, outCap)` に集約した。既存の `mb_host_ui` は 3 文字列引数だが、新 API には 5 引数（`Notify.show(title, body, icon, onDone, onError)`）や数値を含む値があるため、6 文字列（`a`〜`e` は省略可能を `NULL`/`""` で表現）を渡せる別 import を追加している。
+- C 側の `web_arg()` / `web_collect()` / `web_simple()` が「必須文字列」「文字列または null」の型検査を行い、違反は `wrenAbortFiber` で Wren ランタイムエラーにする。値の検証（空 URL・禁止スキーム・空タイトルなど）は `core/runtime.js` の `_handlePlatform` が行う。
+- op コードは `core/platform.js` の `WEB_OPS`、`wren/bridge.c`、`core/wren-engine.js` の 3 か所で一致させる（0..17 = プラットフォーム、20..37 = DOM）。未知の op は `UI_API_ERROR`。
+- Wren のクラス名は `Clipboard` / `Download` / `Device` / `Location` / `Notify` / `DOM`。通知は Wren コアや既存プリレードと衝突しないよう `Notify` とした（`WebNotification` 等の別名は設けていない）。
+- コールバックは `App` クラスのメソッド名で指定する。未定義は呼び出し時点で `UI_EVENT_HANDLER_NOT_FOUND`（`Http.get` と同じ方針）。非同期完了時は 1 引数メソッド `name(_)` があれば文字列ペイロード付きで、無ければ 0 引数メソッド `name()` を呼ぶ。引数検査は Wren 実行中の再入に安全な `mb_wren_has_app_method` を使う。
+
+### 各 API の判断
+
+- **Clipboard**: `navigator.clipboard.writeText/readText` を優先し、`writeText` が権限拒否・非 HTTPS で失敗したときは非表示 textarea + `document.execCommand('copy')` にフォールバックする。それでも失敗した場合は `onError(reason)` または `UI_API_ERROR`（`Clipboard.writeText failed: ...`）。`readText` には確実なレガシー代替が無いため、使えない環境では理由付きで失敗する。成功時の `onDone` は引数なし（1 引数定義なら空文字）で呼ぶ。
+- **Download**: ファイル名は `sanitizeFilename()` でパス成分（`/`・`\`）を除去し、`<>:"/\|?*` と制御文字を `_` に置換、前後空白・末尾ドットを除去、Windows 予約名に `_` を付け、120 文字に制限する。空になった場合は `download`。MIME は明示値、無ければ拡張子から推定（既定 `text/plain;charset=utf-8`）。`saveUrl` は `http:` / `https:` / manifest 相対 URL のみ許可し、`javascript:` 等は `UI_API_ERROR`。相対 URL は `loader.resolve(manifestUrl, url)` で解決する。`filename` 省略時は URL パス末尾から作る。ブラウザ実装は `Blob` + `URL.createObjectURL` + `<a download>`（1 秒後に `revokeObjectURL`）。
+- **Device**: `navigator.getBattery()` は非対応環境で `{supported:false, level:null, ...}` を返し、失敗しても reject せず同じ形に落とす。`chargingTime` / `dischargingTime` の `Infinity` は JSON で表現できないため `null` に正規化（`normalizeBattery`）。`Device.network()` / `info()` は JSON 文字列を返す（Wren に JSON パーサは持たせず、既存 API と同じ文字列返し）。`Device.onNetworkChange` は `window` の `online` / `offline` と `navigator.connection` の `change` を購読し、`{event, ...network()}` を JSON で渡す。購読解除関数は `dispose()` で呼ぶ。`Device.info()` の `viewportWidth/Height` は `window.innerWidth/innerHeight`、`platform` は `navigator.platform`（空なら `userAgentData.platform`）、`timezone` は `Intl.DateTimeFormat().resolvedOptions().timeZone`。
+- **Location**: `href/pathname/search/hash` はプラットフォームの `location()` から読む。`assign` / `replace` / `open` は `resolveNavigationUrl(url, baseHref)` で検証する。スキームがある場合は `http:` / `https:` のみ許可し、`javascript:` / `data:` / `file:` 等は `UI_API_ERROR`。相対は現在の `href` を基準に `new URL()` で解決。`newTab` は Wren ラッパーで Bool を検証して `"true"`/`"false"`/`""` に変換する。
+  - **遷移フック**: `WebPlatform.setNavigateHook(fn)` を付けると、各遷移は `{action:'assign'|'replace'|'open', url, newTab}` としてフックに渡り、`fn` が厳密に `true` を返した場合だけ実際の `location.assign/replace` や `window.open` を実行する。E2E はフックを設定して記録だけ行い、実ページ遷移なしで検証する（`window.mosaicboard.platform` として公開）。
+- **Notify**: `Notification` が無い環境は `"unsupported"`。`permission()` は `default/granted/denied/unsupported` に正規化。`requestPermission` は Promise とレガシーコールバックの両方に対応し、結果を正規化して `onResult` に渡す。`show` は許可が `granted` でなければ `Notification permission is <state>` で失敗し、非対応環境では `Notifications are not supported in this environment`。タイトルは非空必須。
+  - **ヘッドレス環境の癖**: Chrome headless shell では `Notification.requestPermission()` が `"granted"` を返しても `Notification.permission` が `"denied"` のまま残ることがある。要求結果が `granted` でブラウザ値が `denied` の場合に限り要求結果を優先する（`_requestedPermission`）。実ブラウザでは両者が一致するため影響しない。E2E は Playwright の `permissions=['notifications']` で要求→granted→表示成功を確認している。
+- **ヘッドレス実装（`core/platform.js`）**: Node・テスト向けの安全な既定実装。Clipboard / Download / showNotification は使えない旨の Error を返し、battery は `supported:false`、network / info は安全な既定値、notificationPermission は `"unsupported"`。`MosaicRuntime` は `platform` を注入可能（`createMemoryRuntime` のオプションにも追加）。ブラウザ起動は `web/app.js` が `createWebPlatform()` を渡す。
+
+## 19. 動的 DOM API（`DOM.*`）と差分描画
+
+### ルール
+
+- 動的フラグメントも通常の `.ui` と同じ検証器を通す。`core/parser.js` に `parseUiFragment()`（複数兄弟・テキストノード可）を追加し、`core/validator.js` の検証ロジックを `visitNode` として共通化したうえで、以下を export した。
+  - `validateUiFragment(root, { parentTag, allowOrphans })` — document と同じ属性・子規則・必須属性・重複 id。`<window>` は不可。`allowOrphans` は detached 作成用にトップ要素の親規則だけ保留する（ネストされた子の規則は通常どおり）。
+  - `validateInsertion(parentNode, childNode)` — 親子規則（leaf は子要素不可、childrenOnly、`list-item` は `list` 内のみ等、テキストは `allowsText` のみ）。
+  - `validateParentChildren(parentNode, children)` — 変更後の子配列に対する childrenOnly の最低 1 子、および `select` / `tabs` / `radio-group` / `bottom-nav` の value 重複検査。
+  - `validateAttrChange` / `validateAttrRemoval` — 単一属性の変更・削除を既存の属性検証器（`validateAttributeValue`）、選択肢ルール、必須属性検査に通す。`<button radius="...">` はスキーマに無いので `UI_UNKNOWN_ATTRIBUTE`。
+- Runtime 側は `_preflightNodes()` で、挿入・置換・`setContent` の前に必ず (1) 画面内・断片内の id 重複（置換で消える id は除外）、(2) 状態キーの型衝突（既存 state とフラグメント内の新規 bind の型）、(3) `on-click` / `on-change` ハンドラの存在（Wren 実行中なので `hasAppMethod`）を検査する。失敗時はツリーも状態も変更しない。
+- `<embed>` は読み込みが非同期なため動的に追加できない（`UI_API_ERROR`）。`DOM.create` の対象は id 属性を持てる要素のみ（`tab` / `option` / `radio` は親の XML 経由）。`DOM.append` にテキストのみは渡せない（`setText` / `setContent`）。
+- detached ノード（`DOM.create` / `createFromXml` 直後、または detached 親の子）は `_detachedIds` に置き、状態購読・イベント登録・Renderer の DOM はアタッチまで行わない。`DOM.setAttr` / `setText` / `DOM.on` は detached でも設定可能で、アタッチ時に反映される。画面遷移（`_installTree`）で detached 追跡と動的イベント追跡はクリアする。
+- 挿入・削除・置換・クリア・`setContent` は、削除されるサブツリーの状態購読解除・`events.removeElement`・`_dynamicEvents` 削除・id 索引削除を行う。`_installTree` と `_activateSubtree` は `node._active` / `_attached` を設定し、detached と画面上を区別する。
+- `DOM.setText` は `allowsText` の要素のみ。テキスト子を置き換えて要素子は保持し、`bind` されたテキスト系要素は状態にも反映する。`DOM.getText` は `subtreeText()`（子孫のテキスト連結）を返す。
+- 属性変更のうち `id` は索引の張り替え、`bind` は購読の張り替え、`on-click` / `on-change` はハンドラ存在確認のうえイベント表の更新、`checked` / `open` は値・表示状態の同期、`value`（slider / progress）は数値同期と、それぞれ通常の属性変更と分けて処理する。`value` を `bottom-nav-item` 等に設定する場合は兄弟との重複を検査する。
+
+### Renderer 側の差分反映
+
+- `web-renderer.js` に動的操作用の API を追加した。
+  - `refreshElement(node)` — 対象ノードの DOM サブツリーを `_createElement()` で作り直して差し替える。`_forgetSubtree(node, {keepDomEvents:true})` で旧 DOM のリスナー・カーソル・並び替えハンドル・`nodeMap`・`_idNodes` を整理し、新 DOM に `_capPillRadii()` と `_attachCarets()` と動的イベント再付与を行う。`fab` は host ラッパー、`window` はルート要素の差し替えにも対応。
+  - `insertSubtrees(parentNode, nodes, anchorNode)` / `removeSubtreeDom(node)` — 単純コンテナ向けの直接挿入・削除。
+  - `updateTextNode(node)` — テキスト系は `_applyValue` の部分更新、ラベルや複合ウィジェットは `refreshElement` / 親ホスト再構築。
+  - `bindEvent(node, type)` — 動的イベント。ウィジェット自身が既に emit しているイベント（`button` の `click`、入力欄の `input` 等）は二重登録せず、それ以外は汎用リスナーを 1 個だけ付ける。`change` は `checkbox` / `switch` / `select` / `radio-group` / `list` / `tabs` / `bottom-nav` / `accordion-item` / `sidebar` / `bottom-sheet` の既存 `onChange → handleChange` 経路に乗せ、`handleChange` は `events.has(node,'change')` で発火を判定するよう変更した。`handleInput` もイベント表に `input` バインドがあれば同期後に Wren を呼ぶ。
+  - リスナーの所有者を `_buildStack` で記録し、`_forgetSubtree` がサブツリー所有のリスナー（document レベルの fab keydown を含む）と DOM 内包のリスナーを確実に解除する。`window` の resize リスナーなど Node 以外のターゲットは `nodeType` で判定して `contains` を呼ばない（実機で発生した例外の修正）。
+- 単純コンテナ（`column` / `row` / `scroll` / `frame` / `grid` / `list`（sortable 以外）/ `accordion` / `button-group`）への append / prepend / insertBefore / remove は対象 DOM だけを操作する。複合ウィジェット（`card` / `window` / `toolbar` / `sidebar` / `bottom-sheet` / `accordion-item` / `list-item`（sortable 含む）/ `chat-bubble` / `fab` / `tabs` / `bottom-nav` / `select` / `radio-group`）や `replace` / `clear` / `setContent` は、影響する親ウィジェットを `refreshElement` で再構築する（ホスト側の `_mbTabs` / `_mbItems` 等の内部参照を壊さないため）。`option` / `radio` / `tab` / `bottom-nav-item` / `fab-action` のように親が描画する子の属性変更は、子ではなく親ホストを再構築する。
+- 動的に追加したボタン等も `_createElement` を通るため、M3 のピル角丸キャップ（長辺 / 2 上限）・`_listen` 登録・`data-mb-*` 属性が自動で付く。E2E で `beforeBtn` の角丸が 999px にならず長辺 / 2 以下であることを確認した。
+- 既知の限界: 属性変更は差分パッチではなく対象 DOM の再構築で反映するため、その要素内の入力フォーカスやスクロール位置はリセットされうる。`setContent` 等で大量の DOM を作り直す場合も同様。`DOM.getAttr` の未設定値は `""`（null との区別なし）。`DOM.children` は id を持つ直下要素のみを JSON 配列で返す（`option` 等 id を持てない子は含まれない）。

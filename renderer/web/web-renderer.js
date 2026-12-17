@@ -48,6 +48,16 @@ const PILL_RADIUS_SELECTOR = [
   '.mb-window-back', '.mb-dialog-button', '.mb-toast',
 ].join(', ');
 
+// Widgets whose child components are rendered by the parent widget rather than
+// by their own node element. Refreshing a child therefore rebuilds the host.
+const COMPOSITE_CHILD_HOST = {
+  radio: 'radio-group',
+  tab: 'tabs',
+  option: 'select',
+  'bottom-nav-item': 'bottom-nav',
+  'fab-action': 'fab',
+};
+
 function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
 }
@@ -140,6 +150,11 @@ export class WebRenderer {
     this._errorToast = null;
     this._errorToastTimer = null;
     this.transitionMode = 'smooth';
+    // Dynamic DOM support (DOM.* API): owner tracking lets a subtree be
+    // torn down or rebuilt without touching unrelated listeners.
+    this._buildStack = [];
+    this._domEventBindings = new Map();
+    this._genericListeners = new Map();
   }
 
   /** Transition requested by the element that was just pressed (or null). */
@@ -325,9 +340,12 @@ export class WebRenderer {
     return element;
   }
 
-  _listen(el, type, listener, options) {
+  _listen(el, type, listener, options, owner = undefined) {
     el.addEventListener(type, listener, options);
-    this.listeners.push({ el, type, listener, options });
+    const resolvedOwner = owner !== undefined
+      ? owner
+      : (this._buildStack.length > 0 ? this._buildStack[this._buildStack.length - 1] : null);
+    this.listeners.push({ el, type, listener, options, owner: resolvedOwner });
   }
 
   _listenBody(type, listener, options) {
@@ -370,7 +388,20 @@ export class WebRenderer {
 
   // --- element factory ------------------------------------------------------------
 
+  /**
+   * Wraps the element factory so every listener created while building a node
+   * is attributed to that node's subtree (needed by dynamic removal/refresh).
+   */
   _createElement(node, context = {}) {
+    this._buildStack.push(node);
+    try {
+      return this._createElementInner(node, context);
+    } finally {
+      this._buildStack.pop();
+    }
+  }
+
+  _createElementInner(node, context = {}) {
     const doc = this.document;
     let el;
 
@@ -1649,7 +1680,7 @@ export class WebRenderer {
       if (stopDrag) stopDrag();
       stopDrag = null;
     };
-    this._sortableHandles.push({ cleanup });
+    this._sortableHandles.push({ cleanup, node });
 
     this._listen(el, 'pointerdown', (event) => {
       if (event.button !== 0) return;
@@ -2670,6 +2701,247 @@ export class WebRenderer {
     }
   }
 
+  // --- dynamic DOM mutations (DOM.* API) -------------------------------------------
+
+  /** Finds the composite widget node that owns a child rendered by its parent. */
+  _compositeHost(node) {
+    const hostTag = COMPOSITE_CHILD_HOST[node?.tag];
+    if (!hostTag) return null;
+    let parent = node.parent ?? null;
+    while (parent && parent.tag !== hostTag) parent = parent.parent ?? null;
+    return parent;
+  }
+
+  /** The DOM element that represents a node at its outermost level (fab has a host wrapper). */
+  _domRootFor(node) {
+    const el = this.nodeMap.get(node);
+    if (!el) return null;
+    if (node.tag === 'fab' && el.parentNode?.classList?.contains('mb-fab-host')) return el.parentNode;
+    return el;
+  }
+
+  /**
+   * Removes every renderer-side record for `node` and its descendants: DOM
+   * listeners, caret proxies, sortable handles, node map entries. When
+   * `keepDomEvents` is true the dynamic event bindings survive so the subtree
+   * can be rebuilt in place (refreshElement).
+   */
+  _forgetSubtree(node, { keepDomEvents = false } = {}) {
+    if (!node || node.type !== 'element') return;
+    const nodes = new Set();
+    const collect = (current) => {
+      if (!current || current.type !== 'element') return;
+      nodes.add(current);
+      for (const child of current.children ?? []) {
+        if (child.type === 'element') collect(child);
+      }
+    };
+    collect(node);
+    const rootEl = this._domRootFor(node);
+    // Any node whose current DOM lives inside the subtree being torn down is
+    // forgotten too (e.g. a removed child that is no longer in the tree after
+    // DOM.replace, but whose DOM still sits inside the parent being refreshed).
+    if (rootEl && typeof rootEl.contains === 'function') {
+      for (const [mappedNode, mappedEl] of this.nodeMap) {
+        if (mappedNode !== node && mappedEl && mappedEl !== rootEl
+          && typeof mappedEl.nodeType === 'number' && rootEl.contains(mappedEl)) {
+          nodes.add(mappedNode);
+        }
+      }
+    }
+
+    this._sortableHandles = this._sortableHandles.filter((handle) => {
+      if (handle.node && nodes.has(handle.node)) {
+        try { handle.cleanup(); } catch { /* ignore */ }
+        return false;
+      }
+      return true;
+    });
+
+    for (const current of nodes) {
+      const caret = this._caretHandles.get(current);
+      if (caret) {
+        try { caret.destroy(); } catch { /* ignore */ }
+        this._caretHandles.delete(current);
+      }
+    }
+
+    if (this._openSelect) {
+      const trigger = this._openSelect.trigger;
+      if (!rootEl || (trigger && rootEl.contains(trigger))) this._closeSelectMenu();
+    }
+
+    this.listeners = this.listeners.filter((entry) => {
+      const owned = entry.owner && nodes.has(entry.owner);
+      const isDomNode = Boolean(entry.el && typeof entry.el.nodeType === 'number');
+      const inside = Boolean(rootEl && isDomNode && entry.el !== this.document && typeof rootEl.contains === 'function' && rootEl.contains(entry.el));
+      if (owned || inside) {
+        try { entry.el.removeEventListener(entry.type, entry.listener, entry.options); } catch { /* ignore */ }
+        return false;
+      }
+      return true;
+    });
+
+    for (const current of nodes) {
+      this.nodeMap.delete(current);
+      this._genericListeners.delete(current);
+      if (!keepDomEvents) this._domEventBindings.delete(current);
+    }
+    for (const [id, mapped] of [...this._idNodes.entries()]) {
+      if (nodes.has(mapped)) this._idNodes.delete(id);
+    }
+  }
+
+  /**
+   * Rebuilds the DOM subtree of an already mounted node in place. Used after
+   * attribute/text changes and for composite widgets whose children changed.
+   * The new DOM goes through `_createElement`, so Material 3 pill radius caps
+   * and widget wiring are applied automatically.
+   */
+  refreshElement(node) {
+    if (!node || node.type !== 'element') return;
+    const oldEl = this._domRootFor(node);
+    if (!oldEl) return;
+    const parentDom = oldEl.parentNode;
+    if (!parentDom) return;
+    const wasRoot = oldEl === this.root;
+    this._forgetSubtree(node, { keepDomEvents: true });
+    const newEl = this._createElement(node);
+    parentDom.insertBefore(newEl, oldEl);
+    oldEl.remove();
+    if (wasRoot) this.root = newEl;
+    this._capPillRadii(newEl);
+    this._attachCarets();
+    this._rebindDynamicEvents(node);
+    if (node.tag === 'tabs') this._applyTabPanels(newEl, false);
+  }
+
+  /** Creates DOM for new child subtrees and inserts them before `anchorNode` (or appends). */
+  insertSubtrees(parentNode, nodes, anchorNode = null) {
+    const parentEl = this.nodeMap.get(parentNode);
+    if (!parentEl) return;
+    let anchorEl = anchorNode ? (this.nodeMap.get(anchorNode) ?? null) : null;
+    if (anchorEl && anchorEl.parentNode !== parentEl) anchorEl = null;
+    for (const node of nodes) {
+      if (!node || node.type !== 'element') continue;
+      const el = this._createElement(node);
+      parentEl.insertBefore(el, anchorEl);
+      this._capPillRadii(el);
+      this._rebindDynamicEvents(node);
+    }
+    this._attachCarets();
+  }
+
+  /** Removes a mounted node's DOM and renderer records without touching siblings. */
+  removeSubtreeDom(node) {
+    const el = this._domRootFor(node);
+    if (!el) return;
+    const parentDom = el.parentNode;
+    this._forgetSubtree(node, { keepDomEvents: false });
+    if (parentDom) parentDom.removeChild(el);
+  }
+
+  /**
+   * Binds a DOM event type (click / change / input / keydown / …) on a node,
+   * emitting it to the runtime as `type`. Events already emitted by a widget's
+   * own wiring are not bound twice; all other types get one generic listener.
+   */
+  bindEvent(node, type) {
+    if (!node || node.type !== 'element' || typeof type !== 'string' || type.length === 0) return;
+    let types = this._domEventBindings.get(node);
+    if (!types) {
+      types = new Set();
+      this._domEventBindings.set(node, types);
+    }
+    types.add(type);
+    this._attachGenericListener(node, type);
+  }
+
+  /** True when the widget's built-in listener already sends this event to the runtime. */
+  _builtinHandlesEvent(node, type) {
+    const tag = node.tag;
+    if (type === 'click') {
+      if (tag === 'button' || tag === 'chip' || tag === 'fab-action') return true;
+      if (tag === 'list-item') return node.handler !== null || node.to !== null || node.toggle !== null;
+      if (tag === 'bottom-nav-item') return node.handler !== null || node.to !== null;
+      if (tag === 'fab') {
+        const hasActions = (node.children ?? []).some((child) => child.type === 'element' && child.tag === 'fab-action');
+        return !hasActions;
+      }
+      return false;
+    }
+    if (type === 'input') {
+      return tag === 'input' || tag === 'textarea' || tag === 'slider';
+    }
+    if (type === 'change') {
+      if (['checkbox', 'switch', 'radio-group', 'select', 'list', 'tabs', 'bottom-nav', 'accordion-item', 'sidebar', 'bottom-sheet'].includes(tag)) {
+        return true;
+      }
+      if ((tag === 'input' || tag === 'textarea' || tag === 'slider') && node.changeHandler !== null) return true;
+      return false;
+    }
+    return false;
+  }
+
+  _attachGenericListener(node, type) {
+    if (this._builtinHandlesEvent(node, type)) return;
+    let types = this._genericListeners.get(node);
+    if (types?.has(type)) return;
+    const el = this.nodeMap.get(node);
+    if (!el || typeof el.addEventListener !== 'function') return;
+    if (!types) {
+      types = new Set();
+      this._genericListeners.set(node, types);
+    }
+    types.add(type);
+    this._listen(el, type, (event) => { this._emit(node, type, event); }, undefined, node);
+  }
+
+  _rebindDynamicEvents(rootNode) {
+    const visit = (current) => {
+      if (!current || current.type !== 'element') return;
+      const types = this._domEventBindings.get(current);
+      if (types) for (const type of types) this._attachGenericListener(current, type);
+      for (const child of current.children ?? []) {
+        if (child.type === 'element') visit(child);
+      }
+    };
+    visit(rootNode);
+  }
+
+  /** Pushes a node's current text content into its DOM (DOM.setText). */
+  updateTextNode(node) {
+    if (!node || node.type !== 'element') return;
+    const composite = this._compositeHost(node);
+    if (composite) {
+      this.refreshElement(composite);
+      return;
+    }
+    const el = this.nodeMap.get(node);
+    if (!el) return;
+    const text = textOf(node);
+    switch (node.tag) {
+      case 'text':
+      case 'badge':
+      case 'button':
+      case 'chip':
+      case 'list-item':
+      case 'chat-bubble':
+      case 'textarea':
+        this._applyValue(node, el, node.value ?? text);
+        break;
+      case 'checkbox':
+      case 'switch':
+      case 'toolbar':
+      case 'fab':
+      case 'fab-action':
+        this.refreshElement(node);
+        break;
+      default:
+        break;
+    }
+  }
+
   /** Returns the DOM node for a UI tree node (used by tests and debugging). */
   getElement(node) {
     return this.nodeMap.get(node) ?? null;
@@ -2710,6 +2982,8 @@ export class WebRenderer {
     }
     this.nodeMap.clear();
     this._idNodes.clear();
+    this._domEventBindings.clear();
+    this._genericListeners.clear();
   }
 
   /** Removes the mounted tree, any outgoing screen, toasts and dialogs. */
