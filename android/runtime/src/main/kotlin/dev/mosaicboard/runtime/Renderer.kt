@@ -1,9 +1,9 @@
 package dev.mosaicboard.runtime
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,99 +15,66 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.Send
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.BatteryAlert
-import androidx.compose.material.icons.filled.BatteryFull
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Flag
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Upload
-import androidx.compose.material.icons.outlined.Circle
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ElevatedButton
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import kotlin.math.max
+import kotlin.math.min
 
 /**
- * Renderer host state: the runtime calls [invalidate] whenever the tree changed,
- * and the Compose tree re-reads the nodes on the next frame.
+ * Renderer host state: the runtime calls [invalidate] whenever the tree changed.
+ *
+ * The Android renderer follows `renderer/web/` rather than Material 3 defaults: the
+ * same palette, the same surfaces (cards, pills, M2 fields, menus, toasts) and the
+ * same screen transitions. A tree swap therefore becomes a [ScreenTransition] that
+ * plays from the pressed element's rectangle instead of a hard cut.
  */
 class ComposeRenderer : UiRendererHost {
     var revision by mutableIntStateOf(0)
@@ -115,11 +82,92 @@ class ComposeRenderer : UiRendererHost {
     var alertMessage by mutableStateOf<String?>(null)
     var toastMessage by mutableStateOf<String?>(null)
     var toastActionLabel by mutableStateOf<String?>(null)
-    var lastError by mutableStateOf<MosaicException?>(null)
+    var errorMessage by mutableStateOf<String?>(null)
 
     private var toastAction: (() -> Unit)? = null
 
+    /** Bound from the host so [invalidate] can read the tree, history and screen name. */
+    var runtime: MosaicRuntime? = null
+        private set
+
+    /** Density of the host, needed to turn a tag's dp radius into transition pixels. */
+    var density: Float = 1f
+
+    /** The root currently painted; the previous one is kept while a transition plays. */
+    var displayRoot: UiElement? = null
+        private set
+
+    var transition by mutableStateOf<ScreenTransition?>(null)
+        private set
+
+    var transitionProgress by mutableFloatStateOf(0f)
+
+    private var lastDepth = 0
+    private var sequence = 0L
+    private val bounds = HashMap<UiElement, Rect>()
+    private val origins = ArrayList<Origin>()
+
+    private data class Origin(val rect: Rect?, val radius: Float)
+
+    fun bind(runtime: MosaicRuntime) {
+        this.runtime = runtime
+        if (displayRoot == null) {
+            displayRoot = runtime.tree
+            lastDepth = runtime.historyDepth
+        }
+    }
+
+    /** Remembers where a node sits, so a transition can start from its rectangle. */
+    fun recordBounds(node: UiElement, rect: Rect) {
+        bounds[node] = rect
+    }
+
+    fun finishTransition(id: Long) {
+        if (transition?.id == id) {
+            transition = null
+            transitionProgress = 0f
+        }
+    }
+
     override fun invalidate() {
+        val rt = runtime
+        val next = rt?.tree
+        if (rt != null && next != null && next !== displayRoot) {
+            val previous = displayRoot
+            val depth = rt.historyDepth
+            val back = depth < lastDepth
+            // A back may have been started by Wren (UI.back) rather than a press, so
+            // the origin comes from the rectangle that opened the screen being closed.
+            val stored = if (back) origins.removeLastOrNull() else null
+            val trigger = if (back) null else rt.consumeDispatchElement()
+            val rect = trigger?.let { bounds[it] } ?: stored?.rect
+            val radius = if (trigger != null) originRadius(trigger, rect) else (stored?.radius ?: 16f * density)
+            val mode = TransitionMode.parse(
+                trigger?.transition
+                    ?: previous?.attrs?.get("transition")
+                    ?: next.attrs["transition"]
+                    ?: rt.manifest?.transition,
+            )
+            transition = if (previous == null || mode == TransitionMode.INSTANT) {
+                null
+            } else {
+                sequence += 1
+                ScreenTransition(
+                    id = sequence,
+                    outgoing = previous,
+                    mode = mode,
+                    origin = rect,
+                    radius = radius,
+                    back = back,
+                    width = rect?.width ?: 0f,
+                    height = rect?.height ?: 0f,
+                )
+            }
+            if (!back && previous != null) origins.add(Origin(rect, radius))
+            transitionProgress = 0f
+            displayRoot = next
+            lastDepth = depth
+        }
         revision++
     }
 
@@ -134,7 +182,7 @@ class ComposeRenderer : UiRendererHost {
     }
 
     override fun showError(error: MosaicException) {
-        lastError = error
+        errorMessage = error.describe()
     }
 
     fun consumeToast() {
@@ -148,70 +196,283 @@ class ComposeRenderer : UiRendererHost {
         consumeToast()
         action?.invoke()
     }
+
+    fun dismissError() {
+        errorMessage = null
+    }
 }
 
+/** The radius the pressed element shows, capped at half its long side like `radiusCap()`. */
+private fun originRadius(node: UiElement, rect: Rect?, density: Float = 1f): Float {
+    val longSide = if (rect != null) max(rect.width, rect.height) else 0f
+    val baseDp = when (node.tag) {
+        "button", "chip", "badge", "fab-action", "bottom-nav-item", "tab" -> 24f
+        "card", "image", "embed" -> 20f
+        "fab" -> 16f
+        else -> 16f
+    }
+    val base = when (node.tag) {
+        "button", "chip", "badge", "fab-action" -> if (rect != null) rect.height / 2f else baseDp
+        else -> baseDp
+    }
+    return min(min(base, if (longSide > 0f) longSide / 2f else base), 28f)
+}
+
+private class RenderContext(val runtime: MosaicRuntime, val renderer: ComposeRenderer)
+
+// ---------------------------------------------------------------------------------------
+// Host
+// ---------------------------------------------------------------------------------------
+
 /**
- * Renders the mounted mosaicboard tree with Jetpack Compose + Material 3.
- * Every component of the UI language maps to a Material 3 widget; nothing in
- * the markup can set a radius or a raw colour, so the app always looks native.
+ * Renders the mounted mosaicboard tree exactly the way the Web renderer does: the
+ * palette comes from the brand primary, surfaces are the stylesheet's own shapes and
+ * a screen swap animates from the element that was pressed.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun MosaicHost(runtime: MosaicRuntime, renderer: ComposeRenderer, modifier: Modifier = Modifier) {
-    // Reading the revision re-runs the whole tree when the runtime says it changed.
+    // Reading the revision re-runs the tree when the runtime says it changed.
     @Suppress("UNUSED_VARIABLE") val revision = renderer.revision
-    val root = runtime.tree
+    val root = renderer.displayRoot ?: runtime.tree
     val primary = root?.attrs?.get("primary") ?: runtime.manifest?.themePrimary
-    val scheme = remember(primary) { MosaicTheme.scheme(primary) }
-    val snackbar = remember { SnackbarHostState() }
+    val palette = remember(primary) { MosaicTheme.derive(primary) }
+    val density = LocalDensity.current.density
 
-    MaterialTheme(colorScheme = scheme) {
-        Surface(modifier.fillMaxSize()) {
-            if (root == null) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+    SideEffect {
+        renderer.density = density
+        renderer.bind(runtime)
+    }
+
+    CompositionLocalProvider(LocalMosaicPalette provides palette) {
+        androidx.compose.material3.MaterialTheme(colorScheme = MosaicTheme.scheme(primary)) {
+            Box(modifier.fillMaxSize().background(palette.background)) {
+                ScreenStack(runtime, renderer)
+
+                renderer.alertMessage?.let { message ->
+                    Box(Modifier.fillMaxSize().zIndex(2f)) {
+                        MosaicDialog(message) { renderer.alertMessage = null }
+                    }
                 }
-            } else {
-                Window(root, runtime, renderer, snackbar)
-            }
-        }
 
-        val alert = renderer.alertMessage
-        if (alert != null) {
-            AlertDialog(
-                onDismissRequest = { renderer.alertMessage = null },
-                confirmButton = {
-                    TextButton(onClick = { renderer.alertMessage = null }) { Text("OK") }
-                },
-                text = { Text(alert) },
-            )
-        }
+                val toast = renderer.toastMessage
+                if (toast != null) {
+                    Box(Modifier.fillMaxSize().zIndex(3f), contentAlignment = Alignment.BottomCenter) {
+                        Box(Modifier.padding(bottom = 24.dp)) {
+                            MosaicToast(
+                                message = toast,
+                                actionLabel = renderer.toastActionLabel,
+                                onAction = { renderer.runToastAction() },
+                                onDismiss = { renderer.consumeToast() },
+                            )
+                        }
+                    }
+                }
 
-        val toast = renderer.toastMessage
-        LaunchedEffect(toast) {
-            if (toast != null) {
-                val result = snackbar.showSnackbar(
-                    message = toast,
-                    actionLabel = renderer.toastActionLabel,
-                    withDismissAction = true,
-                )
-                if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) renderer.runToastAction()
-                else renderer.consumeToast()
-            }
-        }
-        val error = renderer.lastError
-        LaunchedEffect(error) {
-            if (error != null) {
-                snackbar.showSnackbar(error.describe())
-                renderer.lastError = null
+                renderer.errorMessage?.let { message ->
+                    Box(Modifier.fillMaxSize().zIndex(4f), contentAlignment = Alignment.BottomCenter) {
+                        Box(Modifier.padding(bottom = 24.dp)) {
+                            MosaicErrorToast(message) { renderer.dismissError() }
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+// ---------------------------------------------------------------------------------------
+// Screen transition
+// ---------------------------------------------------------------------------------------
+
 @Composable
-private fun Window(root: UiElement, runtime: MosaicRuntime, renderer: ComposeRenderer, snackbar: SnackbarHostState) {
+private fun ScreenStack(runtime: MosaicRuntime, renderer: ComposeRenderer) {
+    val palette = LocalMosaicPalette.current
+    val transition = renderer.transition
+    val current = renderer.displayRoot ?: runtime.tree
+    var container by remember { mutableStateOf(IntSize.Zero) }
+
+    if (transition != null) {
+        LaunchedEffect(transition.id) {
+            val anim = Animatable(0f)
+            anim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(MosaicMotion.TRANSFORM, easing = MosaicMotion.Transition),
+            ) {
+                renderer.transitionProgress = value
+            }
+            renderer.finishTransition(transition.id)
+        }
+    }
+
+    Box(Modifier.fillMaxSize().onSizeChanged { container = it }) {
+        if (transition == null || transition.mode == TransitionMode.INSTANT) {
+            if (current != null) WindowFrame(current, runtime, renderer, embedded = false, contentAlpha = 1f)
+        } else {
+            val view = Size(
+                container.width.toFloat().coerceAtLeast(1f),
+                container.height.toFloat().coerceAtLeast(1f),
+            )
+            val fraction = renderer.transitionProgress.coerceIn(0f, 1f)
+            val fullscreen = transition.mode == TransitionMode.FULLSCREEN
+            val frontRoot = if (transition.back) transition.outgoing else current
+            val behindRoot = if (transition.back) current else transition.outgoing
+            val geometry = transition.origin?.let { MosaicMotion.smoothGeometry(it, view, transition.radius) }
+
+            // The screen behind: smooth scales it to 0.94 (and back), fullscreen slides it 50%.
+            val behindScale = when {
+                fullscreen -> 1f
+                transition.back -> MosaicMotion.lerp(MosaicMotion.BACK_SCALE, 1f, fraction)
+                else -> MosaicMotion.lerp(1f, MosaicMotion.BACK_SCALE, fraction)
+            }
+            val behindDx = if (fullscreen) {
+                if (transition.back) MosaicMotion.lerp(-view.width * 0.5f, 0f, fraction) else MosaicMotion.lerp(0f, -view.width * 0.5f, fraction)
+            } else {
+                0f
+            }
+            behindRoot?.let { root ->
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = behindScale
+                            scaleY = behindScale
+                            translationX = behindDx
+                        }
+                        .blockInput(),
+                ) {
+                    WindowFrame(root, runtime, renderer, embedded = false, contentAlpha = 1f)
+                }
+            }
+
+            // The scrim between the two screens: darkness only, never a blur.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(palette.scrim.copy(alpha = MosaicMotion.SCRIM_ALPHA * fraction)),
+            )
+
+            // The screen in front: from the pressed rectangle (or the right edge) to full screen.
+            if (frontRoot != null) {
+                val frontModifier: Modifier
+                val contentAlpha: Float
+                when {
+                    fullscreen -> {
+                        val shift = if (transition.back) {
+                            MosaicMotion.lerp(0f, view.width * 0.5f, fraction)
+                        } else {
+                            MosaicMotion.lerp(view.width * 0.5f, 0f, fraction)
+                        }
+                        frontModifier = Modifier.transformed(
+                            dx = shift,
+                            dy = 0f,
+                            scale = 1f,
+                            insets = CropInsets(left = shift, top = 0f, right = 0f, bottom = 0f),
+                            radius = 0f,
+                        )
+                        contentAlpha = 1f
+                    }
+
+                    geometry != null -> {
+                        val scale = if (transition.back) {
+                            MosaicMotion.lerp(1f, geometry.scale, fraction)
+                        } else {
+                            MosaicMotion.lerp(geometry.scale, 1f, fraction)
+                        }
+                        val target = CropInsets.NONE
+                        val insets = if (transition.back) {
+                            CropInsets.lerp(target, geometry.insets, fraction)
+                        } else {
+                            CropInsets.lerp(geometry.insets, target, fraction)
+                        }
+                        frontModifier = Modifier.transformed(
+                            dx = if (transition.back) MosaicMotion.lerp(0f, geometry.dx, fraction) else MosaicMotion.lerp(geometry.dx, 0f, fraction),
+                            dy = if (transition.back) MosaicMotion.lerp(0f, geometry.dy, fraction) else MosaicMotion.lerp(geometry.dy, 0f, fraction),
+                            scale = scale,
+                            insets = insets,
+                            radius = if (transition.back) MosaicMotion.lerp(0f, geometry.radius, fraction) else MosaicMotion.lerp(geometry.radius, 0f, fraction),
+                        )
+                        contentAlpha = if (transition.back) 1f - fraction else fraction
+                    }
+
+                    else -> {
+                        frontModifier = Modifier.transformed(0f, 0f, 1f, CropInsets.NONE, 0f)
+                        contentAlpha = if (transition.back) 1f - fraction else 0.5f + 0.5f * fraction
+                    }
+                }
+                Box(Modifier.fillMaxSize().zIndex(1f)) {
+                    WindowFrame(frontRoot, runtime, renderer, embedded = false, contentAlpha = contentAlpha, modifier = frontModifier)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The frame transform of a screen: translate and scale about the centre, with the
+ * crop that hides everything outside the (still) pressed rectangle.
+ */
+private fun Modifier.transformed(
+    dx: Float,
+    dy: Float,
+    scale: Float,
+    insets: CropInsets,
+    radius: Float,
+): Modifier = this
+    .graphicsLayer {
+        translationX = dx
+        translationY = dy
+        scaleX = scale
+        scaleY = scale
+    }
+    .drawWithContent {
+        if (insets.top <= 0f && insets.left <= 0f && insets.right <= 0f && insets.bottom <= 0f && radius <= 0f) {
+            this@drawWithContent.drawContent()
+            return@drawWithContent
+        }
+        val width = (size.width - insets.left - insets.right).coerceAtLeast(0f)
+        val height = (size.height - insets.top - insets.bottom).coerceAtLeast(0f)
+        if (width <= 0f || height <= 0f) return@drawWithContent
+        val path = Path()
+        path.addPath(
+            Squircle.path(Size(width, height), Squircle.Corners.all(radius)),
+            Offset(insets.left, insets.top),
+        )
+        clipPath(path) { this@drawWithContent.drawContent() }
+    }
+
+/** Swallows every pointer event: a leaving screen must not be pressed again. */
+private fun Modifier.blockInput(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            event.changes.forEach { it.consume() }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Window
+// ---------------------------------------------------------------------------------------
+
+private val LIFTED_TAGS = setOf("bottom-nav", "fab", "sidebar", "bottom-sheet")
+
+private fun collectNodes(root: UiElement, tag: String): List<UiElement> {
+    val out = ArrayList<UiElement>()
+    root.walk { if (it.tag == tag) out.add(it) }
+    return out
+}
+
+@Composable
+private fun WindowFrame(
+    root: UiElement,
+    runtime: MosaicRuntime,
+    renderer: ComposeRenderer,
+    embedded: Boolean,
+    contentAlpha: Float,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalMosaicPalette.current
+    val ctx = remember(runtime, renderer) { RenderContext(runtime, renderer) }
     val title = root.attrs["title"]?.let { runtime.i18n.translate(it) } ?: runtime.manifest?.name ?: ""
     val backMode = root.attrs["back"] ?: "auto"
     val showBack = when (backMode) {
@@ -219,155 +480,210 @@ private fun Window(root: UiElement, runtime: MosaicRuntime, renderer: ComposeRen
         "false" -> false
         else -> runtime.canBack
     }
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(title, fontWeight = FontWeight.SemiBold) },
-                navigationIcon = {
-                    if (showBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            modifier = Modifier.clickable { runtime.requestBack() }.padding(8.dp),
-                        )
-                    }
-                },
-            )
-        },
-        snackbarHost = { SnackbarHost(snackbar) },
-    ) { inner ->
+
+    if (embedded) {
         Column(
-            Modifier
-                .padding(inner)
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier
+                .fillMaxWidth()
+                .clip(MosaicShapes.card)
+                .background(palette.surfaceContainerLow),
         ) {
-            for (child in root.children) {
-                if (child is UiElement) RenderNode(child, runtime, renderer)
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 18.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = palette.onSurface, maxLines = 1)
+            }
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 18.dp, end = 18.dp, bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                for (child in root.childElements) {
+                    if (child.tag !in LIFTED_TAGS) RenderNode(child, ctx, inScroll = true)
+                }
+            }
+        }
+        return
+    }
+
+    val bottomNavs = collectNodes(root, "bottom-nav")
+    val fabs = collectNodes(root, "fab")
+    val sidebars = collectNodes(root, "sidebar")
+    val sheets = collectNodes(root, "bottom-sheet")
+
+    Box(modifier.fillMaxSize().background(palette.background)) {
+        Column(Modifier.fillMaxSize()) {
+            // Window bar: back button + title, centred on the same measure as the content.
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                Row(
+                    Modifier
+                        .widthIn(max = 920.dp)
+                        .fillMaxWidth()
+                        .heightIn(min = 64.dp)
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (showBack) {
+                        Box(
+                            Modifier
+                                .size(44.dp)
+                                .clip(MosaicShapes.pill)
+                                .mosaicClickable { runtime.requestBack() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = palette.onSurface,
+                            )
+                        }
+                    }
+                    Text(
+                        title,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = if (showBack) 0.dp else 8.dp),
+                    )
+                }
+            }
+
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    Column(
+                        Modifier
+                            .widthIn(max = 880.dp)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 40.dp)
+                            .graphicsLayer { alpha = contentAlpha },
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        for (child in root.childElements) {
+                            if (child.tag !in LIFTED_TAGS) RenderNode(child, ctx, inScroll = true)
+                        }
+                    }
+                }
+
+                if (fabs.isNotEmpty()) {
+                    Column(
+                        Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 20.dp, bottom = 24.dp),
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        fabs.forEach { fab ->
+                            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                fab.childElements.filter { it.tag == "fab-action" }.forEach { MosaicFabAction(it, runtime) }
+                                MosaicFab(fab, runtime, labelOf(fab, runtime))
+                            }
+                        }
+                    }
+                }
+            }
+
+            bottomNavs.forEach { MosaicBottomNav(it, runtime) }
+        }
+
+        sidebars.forEach { node ->
+            MosaicSidebarOverlay(node) {
+                for (child in node.childElements) RenderNode(child, ctx, inScroll = true)
+            }
+        }
+        sheets.forEach { node ->
+            MosaicBottomSheetOverlay(node) {
+                for (child in node.childElements) RenderNode(child, ctx, inScroll = true)
             }
         }
     }
 }
 
-// --- helpers -------------------------------------------------------------------------
+// ---------------------------------------------------------------------------------------
+// Nodes
+// ---------------------------------------------------------------------------------------
 
-private fun UiElement.dpAttr(name: String): androidx.compose.ui.unit.Dp =
-    attrs[name]?.toFloatOrNull()?.dp ?: 0.dp
-
-private fun UiElement.sp(value: Float): androidx.compose.ui.unit.TextUnit = value.sp
-
-private fun UiElement.fontSize(default: Float): androidx.compose.ui.unit.TextUnit =
-    attrs["size"]?.toFloatOrNull()?.sp ?: default.sp
-
-private fun label(node: UiElement, runtime: MosaicRuntime): String = when {
-    node.value is String && node.value != "" -> node.value as String
-    else -> textContent(node)
+@Composable
+private fun RenderChildren(node: UiElement, ctx: RenderContext, inScroll: Boolean = false) {
+    for (child in node.childElements) RenderNode(child, ctx, inScroll)
 }
 
-private fun paddingFor(node: UiElement, default: Float = 0f): androidx.compose.ui.unit.Dp =
-    node.attrs["padding"]?.toFloatOrNull()?.dp ?: default.dp
+/** Tags that are rendered by the window itself (overlays, bars) instead of in the flow. */
+private val LIFTED_NODES = setOf(
+    "sidebar", "bottom-sheet", "fab", "fab-action", "bottom-nav", "bottom-nav-item", "tab", "option", "radio",
+)
 
-private fun spacingFor(node: UiElement, default: Float = 0f): androidx.compose.ui.unit.Dp =
-    node.attrs["spacing"]?.toFloatOrNull()?.dp ?: default.dp
+/** Contexts where a node occupies a block of the page, so hiding it can collapse its height. */
+private val BLOCK_PARENTS = setOf("window", "column", "scroll", "card", "frame", "grid", "embed")
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * One node of the tree. A node in block context is wrapped in [Collapsible], which is
+ * the Compose form of the Web renderer's `expand()` / `collapse()` for `UI.show` and
+ * `UI.hide`: the height animates while the content fades.
+ */
 @Composable
-private fun RenderChildren(node: UiElement, runtime: MosaicRuntime, renderer: ComposeRenderer) {
-    for (child in node.children) {
-        if (child is UiElement) RenderNode(child, runtime, renderer)
+private fun RenderNode(node: UiElement, ctx: RenderContext, inScroll: Boolean = false) {
+    if (node.tag in LIFTED_NODES || node.tag == "accordion-item") {
+        RenderNodeBody(node, ctx, inScroll)
+        return
+    }
+    val blockContext = node.parent?.tag.let { it == null || it in BLOCK_PARENTS }
+    if (blockContext) {
+        Collapsible(visible = node.visible) { RenderNodeBody(node, ctx, inScroll) }
+    } else if (node.visible) {
+        RenderNodeBody(node, ctx, inScroll)
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun iconFor(name: String?): ImageVector = when (name) {
-    "add", "max" -> Icons.Filled.Add
-    "remove", "min" -> Icons.Filled.Remove
-    "back" -> Icons.AutoMirrored.Filled.ArrowBack
-    "search" -> Icons.Filled.Search
-    "settings" -> Icons.Filled.Settings
-    "star", "favorite" -> Icons.Filled.Star
-    "favorite_border" -> Icons.Filled.Favorite
-    "send" -> Icons.AutoMirrored.Outlined.Send
-    "folder" -> Icons.Filled.Folder
-    "person" -> Icons.Filled.Person
-    "battery_3", "battery_4", "battery_5" -> Icons.Filled.BatteryFull
-    "battery_alert" -> Icons.Filled.BatteryAlert
-    "delete" -> Icons.Filled.Delete
-    "delete_forever" -> Icons.Filled.Delete
-    "download" -> Icons.Filled.Download
-    "upload" -> Icons.Filled.Upload
-    "done" -> Icons.Filled.Check
-    "close" -> Icons.Filled.Close
-    "menu" -> Icons.Filled.Menu
-    "more", "dropdown" -> Icons.Filled.ArrowDropDown
-    "down" -> Icons.Filled.KeyboardArrowDown
-    "up" -> Icons.Filled.KeyboardArrowUp
-    "home", "home_classic" -> Icons.Filled.Home
-    "info" -> Icons.Filled.Info
-    "lock" -> Icons.Filled.Lock
-    "refresh" -> Icons.Filled.Refresh
-    "play" -> Icons.Filled.PlayArrow
-    "copy" -> Icons.Filled.ContentCopy
-    "paste" -> Icons.Filled.ContentPaste
-    "flag" -> Icons.Filled.Flag
-    "build" -> Icons.Filled.Build
-    else -> Icons.Outlined.Circle
-}
-
-// --- components ----------------------------------------------------------------------
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun RenderNode(node: UiElement, runtime: MosaicRuntime, renderer: ComposeRenderer) {
-    if (!node.visible && node.tag !in setOf("accordion-item", "sidebar", "bottom-sheet")) return
-    val click = Modifier.clickable(enabled = !node.disabled) { runtime.requestDispatch(node, "click") }
+private fun RenderNodeBody(node: UiElement, ctx: RenderContext, inScroll: Boolean = false) {
+    val runtime = ctx.runtime
+    val renderer = ctx.renderer
+    val palette = LocalMosaicPalette.current
 
     when (node.tag) {
         "column" -> Column(
             Modifier
-                .padding(paddingFor(node))
+                .let { if (node.parent?.tag == "row") it else it.fillMaxWidth() }
+                .padding(paddingOf(node))
                 .let { if (node.attrs.containsKey("width")) it.width(node.dpAttr("width")) else it }
                 .let { if (node.attrs.containsKey("height")) it.height(node.dpAttr("height")) else it },
-            verticalArrangement = Arrangement.spacedBy(spacingFor(node)),
-        ) { RenderChildren(node, runtime, renderer) }
+            verticalArrangement = Arrangement.spacedBy(spacingOf(node, 16f)),
+        ) { RenderChildren(node, ctx, inScroll) }
 
-        "row" -> Row(
+        "row" -> FlowRow(
             Modifier
-                .padding(paddingFor(node))
+                .padding(paddingOf(node))
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(spacingFor(node)),
-            verticalAlignment = Alignment.CenterVertically,
-        ) { RenderChildren(node, runtime, renderer) }
+            horizontalArrangement = Arrangement.spacedBy(spacingOf(node, 10f)),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) { RenderChildren(node, ctx) }
 
         "scroll" -> Column(
             Modifier
-                .padding(paddingFor(node))
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(spacingFor(node)),
-        ) { RenderChildren(node, runtime, renderer) }
+                .fillMaxWidth()
+                .padding(paddingOf(node))
+                .let { if (inScroll) it else it.verticalScroll(rememberScrollState()) },
+            verticalArrangement = Arrangement.spacedBy(spacingOf(node, 10f)),
+        ) { RenderChildren(node, ctx, inScroll = true) }
 
-        "frame" -> Box(Modifier.padding(paddingFor(node))) { RenderChildren(node, runtime, renderer) }
+        "frame" -> Box(Modifier.padding(paddingOf(node, 8f))) { RenderChildren(node, ctx, inScroll) }
 
-        "card" -> Card(
-            Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        ) {
-            Column(
-                Modifier.padding(paddingFor(node, 16f)),
-                verticalArrangement = Arrangement.spacedBy(spacingFor(node, 8f)),
-            ) { RenderChildren(node, runtime, renderer) }
-        }
+        "card" -> MosaicCard(node) { RenderChildren(node, ctx, inScroll) }
 
         "grid" -> {
             val columns = node.attrs["columns"]?.toIntOrNull() ?: 2
-            Column(verticalArrangement = Arrangement.spacedBy(spacingFor(node, 8f))) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 for (row in node.childElements.chunked(columns)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(spacingFor(node, 8f))) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         for (cell in row) {
-                            Box(Modifier.weight(1f)) { RenderNode(cell, runtime, renderer) }
+                            Box(Modifier.weight(1f)) { RenderNode(cell, ctx, inScroll) }
                         }
                         repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                     }
@@ -375,11 +691,12 @@ private fun RenderNode(node: UiElement, runtime: MosaicRuntime, renderer: Compos
             }
         }
 
-        "divider" -> HorizontalDivider(
+        "divider" -> Box(
             Modifier
-                .let { if (node.attrs.containsKey("width")) it.width(node.dpAttr("width")) else it.fillMaxWidth() }
-                .let { if (node.attrs.containsKey("height")) it.height(node.dpAttr("height")) else it },
-            color = MaterialTheme.colorScheme.outlineVariant,
+                .fillMaxWidth()
+                .padding(vertical = 6.dp)
+                .height(node.attrs["height"]?.toFloatOrNull()?.dp ?: 1.dp)
+                .background(palette.outlineVariant),
         )
 
         "space" -> Spacer(
@@ -388,458 +705,143 @@ private fun RenderNode(node: UiElement, runtime: MosaicRuntime, renderer: Compos
                 .let { if (node.attrs.containsKey("width")) it.width(node.dpAttr("width")) else it },
         )
 
-        "embed" -> Column(verticalArrangement = Arrangement.spacedBy(spacingFor(node))) {
-            RenderChildren(node, runtime, renderer)
-        }
-
-        "text" -> Text(
-            label(node, runtime),
-            fontSize = node.fontSize(15f),
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier
-                .let { if (node.attrs.containsKey("width")) it.width(node.dpAttr("width")) else it },
+        "text" -> AnimatedValueText(
+            text = labelOf(node, runtime),
+            style = TextStyle(fontSize = node.fontSize(15f).sp, color = palette.onSurface),
+            maxLines = Int.MAX_VALUE,
         )
 
-        "badge" -> Surface(
-            color = MaterialTheme.colorScheme.primaryContainer,
-            shape = RoundedCornerShape(50),
-        ) {
-            Text(
-                label(node, runtime),
-                fontSize = node.fontSize(12f),
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-            )
-        }
+        "badge" -> MosaicBadge(labelOf(node, runtime), node.fontSize(12f))
 
         "image" -> {
             val src = node.attrs["src"] ?: ""
             val bitmap = remember(src, renderer.revision) { runtime.resolveImage(src) as? android.graphics.Bitmap }
+            val imageHeight = node.dpAttr("height", 220f)
             if (bitmap != null) {
                 Image(
                     bitmap.asImageBitmap(),
                     contentDescription = null,
                     modifier = Modifier
-                        .let { if (node.attrs.containsKey("width")) it.width(node.dpAttr("width")) else it.fillMaxWidth() }
-                        .let { if (node.attrs.containsKey("height")) it.height(node.dpAttr("height")) else it },
+                        .fillMaxWidth()
+                        .height(imageHeight)
+                        .clip(MosaicShapes.group),
+                    contentScale = ContentScale.Crop,
                 )
             } else {
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .height(node.attrs["height"]?.toFloatOrNull()?.dp ?: 120.dp)
-                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)),
+                        .height(imageHeight)
+                        .clip(MosaicShapes.group)
+                        .background(palette.surfaceContainerHigh),
                     contentAlignment = Alignment.Center,
-                ) { Text(src, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                ) {
+                    Text(src, fontSize = 12.sp, color = palette.onSurfaceVariant)
+                }
             }
         }
 
-        "button" -> ButtonBox(node, runtime, click)
+        "button" -> Box(Modifier.onGloballyPositioned { renderer.recordBounds(node, it.boundsInRoot()) }) {
+            MosaicButton(node, runtime, onNavigate = {}, text = labelOf(node, runtime))
+        }
+
         "button-group" -> FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(spacingFor(node, 8f)),
+            horizontalArrangement = Arrangement.spacedBy(spacingOf(node, 8f)),
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.padding(paddingFor(node)),
-        ) { RenderChildren(node, runtime, renderer) }
+            modifier = Modifier.padding(paddingOf(node)),
+        ) { RenderChildren(node, ctx) }
 
-        "chip" -> FilterChip(
-            selected = node.selected,
-            onClick = { runtime.requestDispatch(node, "click") },
-            label = { Text(label(node, runtime), fontSize = node.fontSize(13f)) },
-            leadingIcon = node.attrs["icon"]?.let { name -> { Icon(iconFor(name), contentDescription = null, Modifier.size(16.dp)) } },
-        )
-
-        "input" -> TextFieldBox(node, runtime, singleLine = true)
-        "textarea" -> TextFieldBox(node, runtime, singleLine = false)
-
-        "checkbox" -> Row(verticalAlignment = Alignment.CenterVertically, modifier = click) {
-            Checkbox(
-                checked = node.value == true,
-                onCheckedChange = { runtime.handleChange(node, it) },
-                enabled = !node.disabled,
-            )
-            Text(label(node, runtime), fontSize = node.fontSize(14f))
+        "chip" -> Box(Modifier.onGloballyPositioned { renderer.recordBounds(node, it.boundsInRoot()) }) {
+            MosaicChip(node, runtime, labelOf(node, runtime))
         }
 
-        "switch" -> Row(verticalAlignment = Alignment.CenterVertically, modifier = click) {
-            Switch(
-                checked = node.value == true,
-                onCheckedChange = { runtime.handleChange(node, it) },
-                enabled = !node.disabled,
-            )
-            Text(label(node, runtime), fontSize = node.fontSize(14f))
-        }
+        "input" -> MosaicField(node, runtime, singleLine = true)
+        "textarea" -> MosaicField(node, runtime, singleLine = false)
 
-        "radio-group" -> Column(verticalArrangement = Arrangement.spacedBy(spacingFor(node, 2f))) {
-            val selected = node.value as? String ?: ""
-            for (radio in node.childElements.filter { it.tag == "radio" }) {
-                val value = radio.attrs["value"] ?: ""
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.clickable {
-                        runtime.handleChange(node, value)
-                        runtime.requestDispatch(node, "change")
-                    },
-                ) {
-                    RadioButton(selected = selected == value, onClick = {
-                        runtime.handleChange(node, value)
-                        runtime.requestDispatch(node, "change")
-                    })
-                    Text(label(radio, runtime), fontSize = radio.fontSize(14f))
-                }
-            }
-        }
+        "checkbox" -> MosaicCheckbox(node, runtime, labelOf(node, runtime))
 
-        "radio" -> Unit // rendered by its <radio-group> parent
+        "switch" -> MosaicSwitch(node, runtime, labelOf(node, runtime))
 
-        "slider" -> SliderBox(node, runtime)
+        "radio-group" -> MosaicRadioGroup(node, runtime)
+        "radio" -> Unit
 
-        "select" -> SelectBox(node, runtime)
+        "slider" -> MosaicSlider(node, runtime)
 
-        "option" -> Unit // rendered by its <select> parent
+        "select" -> MosaicSelect(node, runtime)
+        "option" -> Unit
 
-        "progress" -> {
-            val max = node.attrs["max"]?.toDoubleOrNull() ?: 100.0
-            val value = (node.value as? Number)?.toDouble() ?: 0.0
-            val indeterminate = node.attrs["indeterminate"] == "true" || node.attrs["value"] == null
-            val circular = node.attrs["variant"] == "circular"
-            if (circular) {
-                if (indeterminate) {
-                    CircularProgressIndicator(Modifier.size(node.dpAttr("size").takeIf { it > 0.dp } ?: 40.dp))
-                } else {
-                    CircularProgressIndicator(
-                        progress = { (value / max).toFloat().coerceIn(0f, 1f) },
-                        modifier = Modifier.size(node.dpAttr("size").takeIf { it > 0.dp } ?: 40.dp),
+        "progress" -> MosaicProgress(node)
+
+        "list" -> MosaicList(node) {
+            val items = node.childElements.filter { it.tag == "list-item" }
+            items.forEachIndexed { index, item ->
+                if (index > 0) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(palette.outlineVariant),
                     )
                 }
-            } else {
-                if (indeterminate) LinearProgressIndicator(Modifier.fillMaxWidth())
-                else LinearProgressIndicator(
-                    progress = { (value / max).toFloat().coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-
-        "list" -> Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.padding(paddingFor(node))) {
-            RenderChildren(node, runtime, renderer)
-        }
-
-        "list-item" -> Surface(
-            color = Color.Transparent,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(enabled = !node.disabled) { runtime.requestDispatch(node, "click") },
-        ) {
-            Row(
-                Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                node.attrs["icon"]?.let {
-                    Icon(iconFor(it), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Text(label(node, runtime), fontSize = node.fontSize(15f), modifier = Modifier.weight(1f))
-                node.attrs["value"]?.let {
-                    Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-
-        "accordion" -> Column(verticalArrangement = Arrangement.spacedBy(spacingFor(node, 6f))) {
-            RenderChildren(node, runtime, renderer)
-        }
-
-        "accordion-item" -> AccordionItem(node, runtime, renderer)
-
-        "sidebar" -> if (node.visible) {
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(16.dp),
-            ) {
-                Column(
-                    Modifier.padding(paddingFor(node, 16f)),
-                    verticalArrangement = Arrangement.spacedBy(spacingFor(node, 10f)),
-                ) { RenderChildren(node, runtime, renderer) }
-            }
-        }
-
-        "fab" -> {
-            val label = label(node, runtime)
-            if (label.isNotEmpty()) {
-                FloatingActionButton(onClick = { runtime.requestDispatch(node, "click") }) {
-                    Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        node.attrs["icon"]?.let { Icon(iconFor(it), contentDescription = null) }
-                        Text(label, modifier = Modifier.padding(start = 8.dp), fontSize = 14.sp)
-                    }
-                }
-            } else {
-                FloatingActionButton(onClick = { runtime.requestDispatch(node, "click") }) {
-                    Icon(iconFor(node.attrs["icon"]), contentDescription = null)
-                }
-            }
-        }
-
-        "fab-action" -> AssistChip(
-            onClick = { runtime.requestDispatch(node, "click") },
-            label = { Text(node.attrs["label"] ?: "") },
-            leadingIcon = node.attrs["icon"]?.let { name -> { Icon(iconFor(name), contentDescription = null, Modifier.size(16.dp)) } },
-        )
-
-        "tabs" -> {
-            val tabs = node.childElements.filter { it.tag == "tab" }
-            val selectedValue = node.value as? String ?: ""
-            val index = tabs.indexOfFirst { it.attrs["value"] == selectedValue }.coerceAtLeast(0)
-            TabRow(selectedTabIndex = index) {
-                tabs.forEach { tab ->
-                    Tab(
-                        selected = tab.attrs["value"] == selectedValue,
-                        onClick = {
-                            runtime.handleChange(node, tab.attrs["value"] ?: "")
-                            runtime.requestDispatch(node, "change")
-                            runtime.requestDispatch(tab, "click")
-                        },
-                        text = { Text(label(tab, runtime), fontSize = tab.fontSize(13f)) },
-                        icon = tab.attrs["icon"]?.let { name -> { Icon(iconFor(name), contentDescription = null, Modifier.size(18.dp)) } },
-                    )
-                }
-            }
-        }
-
-        "tab" -> Unit // rendered by its <tabs> parent
-
-        "bottom-sheet" -> if (node.visible) {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-                shadowElevation = 6.dp,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    Modifier.padding(paddingFor(node, 16f)),
-                    verticalArrangement = Arrangement.spacedBy(spacingFor(node, 8f)),
-                ) {
-                    node.attrs["title"]?.let { Text(it, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
-                    RenderChildren(node, runtime, renderer)
-                }
-            }
-        }
-
-        "bottom-nav" -> {
-            val items = node.childElements.filter { it.tag == "bottom-nav-item" }
-            val current = node.value as? String ?: ""
-            NavigationBar {
-                items.forEach { item ->
-                    NavigationBarItem(
-                        selected = item.attrs["value"] == current,
-                        onClick = {
-                            runtime.handleChange(node, item.attrs["value"] ?: "")
-                            runtime.requestDispatch(node, "change")
-                            runtime.requestDispatch(item, "click")
-                        },
-                        icon = { Icon(iconFor(item.attrs["icon"]), contentDescription = null) },
-                        label = { Text(item.attrs["label"] ?: "", fontSize = 11.sp) },
-                    )
-                }
-            }
-        }
-
-        "bottom-nav-item" -> Unit
-
-        "toolbar" -> Row(
-            Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                node.attrs["title"] ?: "",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-            )
-            RenderChildren(node, runtime, renderer)
-        }
-
-        "chat-bubble" -> {
-            val sent = node.attrs["side"] == "sent"
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = if (sent) Arrangement.End else Arrangement.Start,
-            ) {
-                Surface(
-                    color = if (sent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(
-                        topStart = 16.dp,
-                        topEnd = 16.dp,
-                        bottomStart = if (sent) 16.dp else 4.dp,
-                        bottomEnd = if (sent) 4.dp else 16.dp,
-                    ),
-                    modifier = Modifier.fillMaxWidth(0.82f),
-                ) {
-                    Column(Modifier.padding(12.dp)) {
-                        node.attrs["author"]?.let {
-                            Text(it, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                        Text(
-                            label(node, runtime),
-                            fontSize = node.fontSize(14f),
-                            color = if (sent) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                        )
-                        node.attrs["time"]?.let {
-                            Text(
-                                it,
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.align(Alignment.End),
+                Box(Modifier.onGloballyPositioned { renderer.recordBounds(item, it.boundsInRoot()) }) {
+                    MosaicListItem(item, runtime) {
+                        Box(Modifier.weight(1f)) {
+                            AnimatedValueText(
+                                text = labelOf(item, runtime),
+                                style = TextStyle(fontSize = item.fontSize(16f).sp, color = palette.onSurface),
                             )
                         }
+                        if (item.childElements.isNotEmpty()) RenderChildren(item, ctx)
                     }
                 }
             }
         }
 
-        "icon" -> Icon(
-            iconFor(node.attrs["name"]),
-            contentDescription = node.attrs["name"],
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(node.dpAttr("size").takeIf { it > 0.dp } ?: 24.dp),
-        )
-
-        "window" -> RenderChildren(node, runtime, renderer)
-
-        else -> Text("<${node.tag}>", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
-    }
-}
-
-@Composable
-private fun ButtonBox(node: UiElement, runtime: MosaicRuntime, click: Modifier) {
-    val text = label(node, runtime)
-    val icon = node.attrs["icon"]?.let { @Composable { Icon(iconFor(it), contentDescription = null, Modifier.size(16.dp)) } }
-    val iconEnd = node.attrs["icon-end"]?.let { @Composable { Icon(iconFor(it), contentDescription = null, Modifier.size(16.dp)) } }
-    val content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
-        if (icon != null) icon()
-        if (text.isNotEmpty()) Text(text, fontSize = node.fontSize(14f), modifier = Modifier.padding(horizontal = 4.dp))
-        if (iconEnd != null) iconEnd()
-    }
-    val onClick = { runtime.requestDispatch(node, "click") }
-    val enabled = !node.disabled
-    when (node.attrs["variant"] ?: "filled") {
-        "tonal" -> Button(
-            onClick = onClick,
-            enabled = enabled,
-            colors = ButtonDefaults.filledTonalButtonColors(),
-            modifier = click,
-        ) { content() }
-        "outlined" -> OutlinedButton(onClick = onClick, enabled = enabled, modifier = click) { content() }
-        "text" -> TextButton(onClick = onClick, enabled = enabled, modifier = click) { content() }
-        "elevated" -> ElevatedButton(onClick = onClick, enabled = enabled, modifier = click) { content() }
-        else -> Button(onClick = onClick, enabled = enabled, modifier = click) { content() }
-    }
-}
-
-@Composable
-private fun AccordionItem(node: UiElement, runtime: MosaicRuntime, renderer: ComposeRenderer) {
-    val open = node.visible
-    Column {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clickable {
-                    runtime.setVisibleFromUi(node, !open)
-                    runtime.requestDispatch(node, "change")
-                }
-                .padding(vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                node.attrs["title"] ?: "",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.weight(1f),
+        "list-item" -> MosaicListItem(node, runtime, onNavigate = {}) {
+            AnimatedValueText(
+                text = labelOf(node, runtime),
+                style = TextStyle(fontSize = node.fontSize(16f).sp, color = palette.onSurface),
             )
-            Text(if (open) "−" else "+", fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (open) {
-            Column(
-                Modifier.padding(start = 8.dp, bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) { RenderChildren(node, runtime, renderer) }
-        }
-    }
-}
 
-@Composable
-private fun TextFieldBox(node: UiElement, runtime: MosaicRuntime, singleLine: Boolean) {
-    var text by remember(node) { mutableStateOf(node.value as? String ?: "") }
-    LaunchedEffect(node.value) {
-        val value = node.value as? String ?: ""
-        if (value != text) text = value
-    }
-    OutlinedTextField(
-        value = text,
-        onValueChange = {
-            text = it
-            runtime.handleInput(node, it)
-        },
-        placeholder = node.attrs["placeholder"]?.let { { Text(it) } },
-        singleLine = singleLine,
-        minLines = if (singleLine) 1 else node.attrs["rows"]?.toIntOrNull() ?: 3,
-        enabled = !node.disabled,
-        modifier = Modifier
-            .fillMaxWidth()
-            .let { if (node.attrs.containsKey("height")) it.height(node.dpAttr("height")) else it },
-    )
-}
+        "accordion" -> MosaicAccordion(node) { RenderChildren(node, ctx) }
 
-@Composable
-private fun SliderBox(node: UiElement, runtime: MosaicRuntime) {
-    val min = node.attrs["min"]?.toFloatOrNull() ?: 0f
-    val max = node.attrs["max"]?.toFloatOrNull() ?: 100f
-    val step = node.attrs["step"]?.toFloatOrNull()
-    val current = ((node.value as? Number)?.toFloat() ?: min).coerceIn(min, max)
-    var value by remember(node) { mutableStateOf(current) }
-    LaunchedEffect(current) { value = current }
-    Column {
-        Slider(
-            value = value,
-            onValueChange = {
-                value = it
-                runtime.handleInput(node, it)
-            },
-            onValueChangeFinished = { runtime.handleChange(node, value) },
-            valueRange = min..max,
-            steps = if (step != null && step > 0f) (((max - min) / step).toInt() - 1).coerceAtLeast(0) else 0,
+        "accordion-item" -> MosaicAccordionItem(node, runtime) { RenderChildren(node, ctx) }
+
+        "tabs" -> MosaicTabs(node, runtime)
+        "tab" -> Unit
+
+        "bottom-nav" -> Unit
+        "bottom-nav-item" -> Unit
+
+        "toolbar" -> MosaicToolbar(node) { RenderChildren(node, ctx) }
+
+        "chat-bubble" -> MosaicChatBubble(node, labelOf(node, runtime))
+
+        "fab" -> Unit
+        "fab-action" -> Unit
+        "sidebar" -> Unit
+        "bottom-sheet" -> Unit
+
+        "icon" -> Icon(
+            mosaicIcon(node.attrs["name"]),
+            contentDescription = node.attrs["name"],
+            tint = palette.onSurfaceVariant,
+            modifier = Modifier.size(node.dpAttr("size", 24f)),
         )
-        Text(
-            if (step != null && step >= 1f) value.toInt().toString() else String.format("%.1f", value),
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
 
-@Composable
-private fun SelectBox(node: UiElement, runtime: MosaicRuntime) {
-    var expanded by remember { mutableStateOf(false) }
-    val options = node.childElements.filter { it.tag == "option" }
-    val current = node.value as? String ?: ""
-    val selected = options.firstOrNull { it.attrs["value"] == current } ?: options.firstOrNull()
-    Box {
-        OutlinedButton(onClick = { expanded = true }) {
-            Text(textContent(selected ?: node) ?: "", fontSize = 14.sp)
-            Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            options.forEach { option ->
-                DropdownMenuItem(
-                    text = { Text(textContent(option)) },
-                    onClick = {
-                        expanded = false
-                        runtime.handleChange(node, option.attrs["value"] ?: "")
-                        runtime.requestDispatch(node, "change")
-                        runtime.requestDispatch(option, "click")
-                    },
-                )
+        "embed" -> Column(verticalArrangement = Arrangement.spacedBy(spacingOf(node))) {
+            for (child in node.childElements) {
+                if (child.tag == "window") {
+                    WindowFrame(child, runtime, renderer, embedded = true, contentAlpha = 1f)
+                } else {
+                    RenderNode(child, ctx, inScroll)
+                }
             }
         }
+
+        "window" -> RenderChildren(node, ctx, inScroll)
+
+        else -> Text("<${node.tag}>", fontSize = 12.sp, color = palette.error)
     }
 }

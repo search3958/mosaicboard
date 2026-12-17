@@ -71,6 +71,20 @@ class MosaicRuntime(
     val errors = ArrayList<MosaicException>()
     val canBack: Boolean get() = history.isNotEmpty()
 
+    /** Screens behind the current one; the renderer uses it to tell back from forward. */
+    val historyDepth: Int get() = history.size
+
+    /** The element that started the latest UI event, so a transition can grow from it. */
+    var lastDispatchElement: UiElement? = null
+        private set
+
+    /** Takes the element of the last dispatch (and forgets it, so it cannot linger). */
+    fun consumeDispatchElement(): UiElement? {
+        val element = lastDispatchElement
+        lastDispatchElement = null
+        return element
+    }
+
     init {
         engine.host = this
     }
@@ -953,11 +967,13 @@ class MosaicRuntime(
 
     /** Queues a click/change dispatch on the Wren executor. */
     fun requestDispatch(node: UiElement, type: String = "click") {
+        lastDispatchElement = node
         executor.execute { dispatch(node, type) }
     }
 
     /** Queues UI.back() on the Wren executor and reports failures to the screen. */
     fun requestBack() {
+        lastDispatchElement = null
         executor.execute {
             try {
                 back()

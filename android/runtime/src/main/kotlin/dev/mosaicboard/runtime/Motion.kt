@@ -1,0 +1,178 @@
+package dev.mosaicboard.runtime
+
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Easing
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * The motion vocabulary of `renderer/web/motion.js`, kept as data so the Android
+ * renderer plays the same timings and curves the browser plays.
+ */
+object MosaicMotion {
+    const val FAST = 140
+    const val CONTROL = 180
+    const val STANDARD = 280
+    const val TRANSFORM = 420
+    const val COLLAPSE = 240
+    const val MENU = 200
+    const val TOAST = 220
+    const val CHECK = 220
+
+    /** The screen behind a `smooth` transition rests at this scale while covered. */
+    const val BACK_SCALE = 0.94f
+
+    /** Scrim over the screen behind a transition (rgba(0, 0, 0, 0.28)). */
+    const val SCRIM_ALPHA = 0.28f
+
+    /** Dialog / sheet / drawer backdrops (rgba(0, 0, 0, 0.36) / 0.32). */
+    const val DIALOG_SCRIM_ALPHA = 0.36f
+    const val SHEET_SCRIM_ALPHA = 0.32f
+
+    val Standard: Easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+    val EmphasizedIn: Easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
+    val EmphasizedOut: Easing = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
+    val Spring: Easing = CubicBezierEasing(0.34f, 1.4f, 0.64f, 1f)
+
+    /** Screen transitions share one curve in both directions. */
+    val Transition: Easing = CubicBezierEasing(0.65f, 0.29f, 0.01f, 1f)
+
+    /** Every closing animation lands softly instead of stopping hard. */
+    val Close: Easing = CubicBezierEasing(1f, 0f, 0.52f, 0.94f)
+
+    private val NUMBER = Regex("^-?\\d+(?:\\.\\d+)?$")
+
+    /**
+     * Direction of a numeric text change: 1 when the number grew, -1 when it
+     * shrank, 0 when the text is not a plain number (or did not change).
+     */
+    fun numericDirection(previous: String?, next: String?): Int {
+        val before = previous.orEmpty().trim()
+        val after = next.orEmpty().trim()
+        if (before == after) return 0
+        if (!NUMBER.matches(before) || !NUMBER.matches(after)) return 0
+        val a = before.toDoubleOrNull() ?: return 0
+        val b = after.toDoubleOrNull() ?: return 0
+        return when {
+            b > a -> 1
+            b < a -> -1
+            else -> 0
+        }
+    }
+
+    /**
+     * Caps a corner radius at half of the rectangle's long side, so a pill starts
+     * its morph from the radius the eye sees instead of an over-rounded 999dp.
+     */
+    fun radiusCap(radius: Float, width: Float, height: Float): Float {
+        val cap = max(kotlin.math.abs(width), kotlin.math.abs(height)) / 2f
+        val value = if (radius.isFinite()) radius else cap
+        return max(0f, min(value, cap))
+    }
+
+    /** Insets that crop a full-screen element down to [rect], in px from each edge. */
+    fun cropInsets(rect: Rect, view: Size): CropInsets {
+        val width = max(0f, min(rect.width, view.width))
+        val height = max(0f, min(rect.height, view.height))
+        val left = rect.left.coerceIn(0f, view.width)
+        val top = rect.top.coerceIn(0f, view.height)
+        return CropInsets(
+            top = top,
+            right = max(0f, view.width - (left + width)),
+            bottom = max(0f, view.height - (top + height)),
+            left = left,
+        )
+    }
+
+    /**
+     * Geometry of a smooth screen/dialog expansion from a pressed element: a
+     * uniform scale matched to the element's long side (the screen's aspect ratio
+     * is never distorted), the translate that puts the screen's centre on the
+     * element's centre, and the local crop that hides everything outside it.
+     */
+    fun smoothGeometry(origin: Rect, view: Size, radius: Float): SmoothGeometry {
+        val width = origin.width.coerceIn(1f, max(1f, view.width))
+        val height = origin.height.coerceIn(1f, max(1f, view.height))
+        val x = origin.left.coerceIn(0f, max(0f, view.width - width))
+        val y = origin.top.coerceIn(0f, max(0f, view.height - height))
+        val cx = x + width / 2f
+        val cy = y + height / 2f
+        val longSide = max(width, height)
+        val viewLongSide = max(view.width, view.height)
+        val scale = (longSide / viewLongSide).coerceIn(0.02f, 1f)
+        val dx = cx - view.width / 2f
+        val dy = cy - view.height / 2f
+        val halfW = width / (2f * scale)
+        val halfH = height / (2f * scale)
+        val insets = CropInsets(
+            top = max(0f, view.height / 2f - halfH),
+            right = max(0f, view.width / 2f - halfW),
+            bottom = max(0f, view.height / 2f - halfH),
+            left = max(0f, view.width / 2f - halfW),
+        )
+        return SmoothGeometry(
+            scale = scale,
+            dx = dx,
+            dy = dy,
+            insets = insets,
+            radius = if (radius > 0f) radius / scale else 0f,
+        )
+    }
+
+    /** Linear interpolation used to replay a geometry from 0 (origin) to 1 (full screen). */
+    fun lerp(from: Float, to: Float, fraction: Float): Float = from + (to - from) * fraction
+}
+
+/** Insets in px from each edge of a rectangle. */
+data class CropInsets(val top: Float, val right: Float, val bottom: Float, val left: Float) {
+    companion object {
+        val NONE = CropInsets(0f, 0f, 0f, 0f)
+
+        fun lerp(from: CropInsets, to: CropInsets, fraction: Float) = CropInsets(
+            top = MosaicMotion.lerp(from.top, to.top, fraction),
+            right = MosaicMotion.lerp(from.right, to.right, fraction),
+            bottom = MosaicMotion.lerp(from.bottom, to.bottom, fraction),
+            left = MosaicMotion.lerp(from.left, to.left, fraction),
+        )
+    }
+}
+
+/** A screen transform on its way from [origin] (fraction 0) to full screen (fraction 1). */
+data class SmoothGeometry(val scale: Float, val dx: Float, val dy: Float, val insets: CropInsets, val radius: Float)
+
+/** `transition="smooth|fullscreen|instant"`, with the Web renderer's default. */
+enum class TransitionMode {
+    SMOOTH,
+    FULLSCREEN,
+    INSTANT,
+    ;
+
+    companion object {
+        val DEFAULT = SMOOTH
+
+        fun parse(value: String?): TransitionMode = when (value?.trim()?.lowercase()) {
+            "fullscreen" -> FULLSCREEN
+            "instant" -> INSTANT
+            "smooth" -> SMOOTH
+            else -> DEFAULT
+        }
+    }
+}
+
+/**
+ * What one screen swap animates: which screen leaves, in which mode, from which
+ * pressed rectangle, and whether it is a back (the leaving screen shrinks back
+ * into the rectangle that opened it).
+ */
+data class ScreenTransition(
+    val id: Long,
+    val outgoing: UiElement?,
+    val mode: TransitionMode,
+    val origin: Rect?,
+    val radius: Float,
+    val back: Boolean,
+    val width: Float,
+    val height: Float,
+)

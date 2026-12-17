@@ -566,7 +566,9 @@ class HTTP {
 
 ## 20. スクワークル（連続カーブ角丸）の設計判断
 
-ユーザーから提示された Figma 風の連続カーブ（`SmoothCornerShape`）の数式を、Web 版の全サーフェスに組み込んだ。Android 版への移植は別タスクなので、ここでは Web の判断だけを残す。
+ユーザーから提示された Figma 風の連続カーブ（`SmoothCornerShape`）の数式を、Web 版の全サーフェスと、
+Android 版の `SmoothCornerShape`（`android/runtime/.../SmoothCornerShape.kt`）の両方に組み込んだ。
+両者は同じ定数・同じ式・同じコーナーの向きを使うので、`card` も `chat-bubble` も両プラットフォームで同じ曲線になる。
 
 ### 数式の解釈
 
@@ -605,6 +607,8 @@ C (0, ly - d2y) (0, ly - d1y) (0, ly)
 ### テストの変更
 
 - 単体: `tests/squircle.test.mjs`（14 件）を追加。定数・式・制御点表・対称性・退化入力・角ごとの半径・ピルを検証。
+- Android: `SmoothCornerShapeTest`（14 件）を追加。同じ 14 項目を JVM で検証する（幾何はプラットフォーム非依存の
+  `Squircle.commands` として公開してあるので、Android の `Path` 無しで座標そのものを確認できる）。
 - E2E: カード・ボタン・チップ・バッジの `path()` と先頭制御点（1.528665 × 実効半径）、矩形内に収まること、`box-shadow: none` ＋ `filter: drop-shadow()`、開いたメニュー／ダイアログ／シート、チャットバブルの向き、DOM API で作ったボタンまで確認する項目を追加した。`card_shadow` とプルダウンの `shadow` 検証は、影の出所が box-shadow から filter に変わったので読み替えた。
 - 既存の 2 つの時間依存アサーションを待機に置き換えた（この変更とは独立に、この環境で不安定だったもの）。光学カーソルの `opacity` を 120ms 固定 sleep 後に読む箇所は、110ms のフェードが次のフレームから始まるため取りこぼすことがあり、`opacity === '1'` を待つ形にした。Web 通知の `requestPermission` 結果は、許可自体の反映と 1 tick ずれるため `wait_for_function` にした。どちらも検証内容は変えていない。
 
@@ -673,17 +677,45 @@ C (0, ly - d2y) (0, ly - d1y) (0, ly)
 
 - `MosaicHost` が `renderer.revision` を読むだけで、`invalidate()` のたびにツリー全体を再評価する。
   node は runtime が直接書き換えるため、別の状態モデルを持たない（二重管理を避ける）。
-- 各コンポーネントは Material 3 の標準ウィジェットへ 1:1 対応（`Button` / `OutlinedButton` / `TextButton` /
-  `ElevatedButton`、`FilterChip`、`OutlinedTextField`、`Checkbox`、`Switch`、`RadioButton`、`Slider`、
-  `LinearProgressIndicator` / `CircularProgressIndicator`、`NavigationBar`、`TabRow`、`FloatingActionButton`、
-  `Card`、`HorizontalDivider`、`DropdownMenu`）。
-- **`radius` / 色 / 影を UI から指定できない**という言語の制約はそのまま効く。配色は
-  `MosaicTheme.scheme(primary)` が Web の `deriveTheme()` と同じ配合（primary から container / on-container /
-  neutral を混色）で `lightColorScheme` を作る。
+- **Material 3 の既定見た目には寄せない**。ユーザーの指示（「Android 版で Web 版と同じ動き、同じ見た目に
+  してほしい。Jetpack Compose に寄られすぎなくて大丈夫」）を受け、`Widgets.kt` に Web の各サーフェスを
+  Compose で描き直した：カード（20dp・薄い 2 層影）、ピルボタン（filled / tonal / outlined / text / elevated、
+  size xs〜xl、押下 0.985）、チップ、バッジ、M2 風入力欄（上端 4dp＋下端 1dp、フォーカスで Primary の下線）、
+  M2 風プルダウン（20dp のメニュー・項目角丸 0・右端チェック・シェブロン回転）、チェックボックス（パス描画）、
+  スイッチ（52×32 トラック・ノブ 22→24dp）、ラジオ、スライダ、進捗（スネークスピナー／40% ループ）、
+  リスト・アコーディオン・ツールバー・タブ（スライドする 3dp インジケータ）・ボトムナビ（56×30 のピル）・
+  チャットバブル・FAB、ドロワー・ボトムシート・ダイアログ・トースト・エラートースト。
+- 色は `MosaicTheme.derive()` が `theme.js` と同じ混色で 24 色を作り、`LocalMosaicPalette` で配る。
+  角丸はすべて `SmoothCornerShape`（第 20 節）。影は `Modifier.shadow(..., shape = SmoothCornerShape)` で
+  輪郭に沿わせる。**リップルは全廃**（`indication = null`）。
+- ツリー構造の扱いは Web と同じ：`bottom-nav` は本文の兄弟として下端に、`fab` は右下に固定、`sidebar` と
+  `bottom-sheet` は画面全体のオーバーレイ（暗幕＋スライド）として、本文の流れから`lift`して描く。
+- **`radius` / 色 / 影を UI から指定できない**という言語の制約はそのまま効く。
 - テキスト入力はローカル状態 + `node.value` の同期（外部から `UI.set` されたときだけ反映）にして、
   1 文字ごとの再コンポーズでカーソルが飛ばないようにした。
 - アイコンは 0f8 の名前を Material Icons に割り当てる（未知の名前は検証で落ちるので、描画時の
   フォールバックは保険）。
+
+## 22. Android 版のモーション（Web 互換）
+
+`renderer/web/motion.js` を `Motion.kt`（数値・イージング・純粋な幾何）と `Renderer.kt`（再生）に分けて移植した。
+
+- **`smooth`**: 押した要素の矩形を `onGloballyPositioned` で記録し、`smoothGeometry()` で「長辺を基準にした一様
+  スケール・中心の移動量・ローカルなクロップ・スケール後の角丸」を出す（Web と同じ式、`0.02` でクランプ）。
+  画面は `graphicsLayer` の translate/scale と `drawWithContent` の `clipPath`（スクワークル）で、押した要素の
+  矩形から全画面へ 420ms・`cubic-bezier(0.65, 0.29, 0.01, 1)` で開く。背後は `scale(1)→0.94` と 28% の暗幕。
+- **`fullscreen`**: 新画面は `translateX(+50%)` ＋左 50% クロップから 0 へ、旧画面は `-50%` スライド＋暗転。
+- **`instant`**: アニメーションなし。
+- **戻り**: 開くときに使った矩形を画面ごとに積んでおき、`back` では `runtime.historyDepth` が減ったことを
+  検出して**逆再生**（前進と同じタイムライン）。Wren からの `UI.back()`、ツールバーの戻る、Android の戻るキー
+  のどれでも同じ経路になる。
+- **重ね順と入力**: 前進は「旧画面（背後）→暗幕→新画面（前面）」、戻りは「親（背後）→暗幕→閉じる画面（前面）」。
+  離れていく画面は全ポインタを消費し、遷移中の誤タップで二重遷移しない。
+- `UI.show/hide` は `Collapsible`（子を自然な高さで測ってから高さをアニメーションし、中身はフェード）で、
+  ブロック文脈のノードすべてに効く。ダイアログ・シート・ドロワー・スイッチ・チェックボックス・タブ・ナビの
+  動きも Web の時間とイージングに合わせている。
+- 検証は JVM テスト（`MosaicMotionTest` 8 件・`RendererTransitionTest` 8 件）で、スケール・中心移動・クロップ・
+  可視矩形・戻りの矩形・`instant`・優先順位を数値で確かめている。実機での目視確認はしていない。
 
 ### ビルドとテスト
 
@@ -694,17 +726,16 @@ C (0, ly - d2y) (0, ly - d1y) (0, ly)
   `org.gradle.workers.max=1`）。これで daemon の OOM が解消した。
 - Wren wasm はリポジトリに二重で置かず、ビルド時に `wren/dist/mosaicboard-wren-android.wasm` を
   `build/generated/wren` へコピーして main / test のリソースにする（APK 内ではクラスパスリソース）。
-- テスト 46 件: パーサー、検証（`radius` 拒否含む）、i18n、**Chicory 上での実 Wren 実行**（UI API・数値/真偽値・
+- テスト 76 件: パーサー、検証（`radius` 拒否含む）、i18n、**Chicory 上での実 Wren 実行**（UI API・数値/真偽値・
   Storage・I18n・`AppLauncher` の foreign バインディング・ホスト例外の伝播・コンパイルエラーの行）、
   counter の起動と操作、画面遷移と戻る、i18n ライブ切替、DOM の追加/編集/削除/動的イベント、Storage 永続化、
   HTTP コールバック、エラー報告、**リポジトリの Example 10 本が Android ランタイムで起動すること**、
-  `AppLaunchPolicy` の Intent 組み立て。
+  `AppLaunchPolicy` の Intent 組み立て、**スクワークルの幾何**（14 件）、**画面遷移の幾何と状態**（16 件）。
 - APK は `:app:assembleDebug` で生成（`examples/` をそのまま asset に同梱）。
 
 ### 既知の制約（Android）
 
-- 遷移アニメーションは Compose 標準（Web のクロップ + 長辺スケール表現は未移植）。`transition` 属性は
-  受理・検証するが、Android では簡略化している。
-- `Notify.requestPermission` は Activity の権限ダイアログを代行せず、現在の許可状態を返す。
+- `UI.alert` は「押した文字がブラーで消え、新内容がブラーから現れる」演出までは行わず、暗幕＋スケール／フェード。
+- `caret="smooth"`（光学カーソル）と `list sortable`（ドラッグ並び替え）は未移植。`Notify.requestPermission` は Activity の権限ダイアログを代行せず、現在の許可状態を返す。
 - `Download` は API 29+ で MediaStore、それ以前はアプリ専用外部領域。`image` は asset 相対パスのみ。
 - 実機・エミュレータでの目視確認はこの環境では行っていない（APK のビルドと JVM テストまで）。

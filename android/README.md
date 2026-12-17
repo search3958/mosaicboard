@@ -2,9 +2,10 @@
 
 同じ `.ui` / Wren アプリを **Android 上でネイティブに描画する**ホスト実装です。
 Web 版と同じ UI パーサー・検証規則・状態管理・イベント・i18n・Storage・HTTP・DOM API を Kotlin に移植し、
-描画だけを Jetpack Compose + Material 3 に置き換えています。Wren VM は Web 版と同じ公式実装
-（`wren/vendor/wren` を無改変で wasm 化したもの）を、JVM/Android 上で動く WebAssembly ランタイム
-**Chicory** で実行します。
+描画だけを Jetpack Compose に置き換えています。**見た目と動きは Web 版（`renderer/web/`）に合わせてあり、
+Material 3 の既定の見た目には寄せていません**（配色・角丸・入力欄・メニュー・トースト・画面遷移）。
+Wren VM は Web 版と同じ公式実装（`wren/vendor/wren` を無改変で wasm 化したもの）を、JVM/Android 上で動く
+WebAssembly ランタイム **Chicory** で実行します。
 
 ## 構成
 
@@ -24,11 +25,14 @@ android/
 │   │   ├── WrenEngine.kt          # Wren wasm × Chicory ブリッジ（mb_host_* 実装）
 │   │   ├── WrenPrelude.kt         # UI/Storage/HTTP/I18n/DOM/AppLauncher の Wren 宣言
 │   │   ├── MosaicRuntime.kt       # 起動・状態・イベント・画面遷移・UI/DOM/プラットフォーム API
-│   │   ├── Renderer.kt            # Compose レンダラー（全コンポーネント）
-│   │   ├── Theme.kt               # ブランドカラー #449966 から Material 3 配色を導出
+│   │   ├── Renderer.kt            # Compose レンダラー（ウィンドウ・画面遷移・ツリー対応）
+│   │   ├── Widgets.kt             # Web に合わせた各部品（カード・ピル・M2 入力欄・メニュー・トースト…）
+│   │   ├── SmoothCornerShape.kt   # Figma 風スクワークル（連続カーブ角丸）とその純粋な幾何
+│   │   ├── Motion.kt              # Web と同じ時間・イージング・画面遷移の幾何
+│   │   ├── Theme.kt               # ブランドカラー #449966 から Web と同じ配合で配色を導出
 │   │   ├── Platform.kt            # プラットフォーム抽象・AppLauncher のポリシー（純粋関数）
 │   │   └── AndroidPlatform.kt     # PackageManager / HTTP / Clipboard / 通知 / 保存 / 画像
-│   └── src/test/kotlin/...        # JVM 単体テスト（46 件）
+│   └── src/test/kotlin/...        # JVM 単体テスト（76 件）
 └── app/                           # デモホスト（アプリ一覧 + 実行）
     └── src/main/
         ├── kotlin/dev/mosaicboard/app/MainActivity.kt
@@ -74,10 +78,47 @@ Example ごとに Wren VM・状態・Storage の名前空間が独立してい�
 `sidebar` / `fab` / `fab-action` / `tabs` / `tab` / `bottom-sheet` / `bottom-nav` / `bottom-nav-item` /
 `toolbar` / `chat-bubble` / `icon`。
 
-- **`radius` 属性は存在しません。** 角丸・色・影はすべて Material 3 のコンポーネント側が決めます
+- **`radius` 属性は存在しません。** 角丸・色・影はすべてレンダラー側が決めます
   （未知の属性はビルド時エラー。`radius="12"` も `raduis="12"` も `UI_UNKNOWN_ATTRIBUTE`）。
 - 配色は `manifest.json` の `theme.primary` か `<window primary="#RRGGBB">` から導出（既定 `#449966`）。
 - アイコン名は 0f8 の 100 種を検証したうえで、近い Material Icons に割り当てます。
+
+## Web 版と同じ見た目
+
+各部品は Material 3 のウィジェットではなく `Widgets.kt` の自前描画で、`web/style.css` の値をそのまま持っています。
+
+| 対象 | Android |
+|---|---|
+| 配色 | `Theme.kt` の `MosaicTheme.derive()` が `theme.js` と同じ配合で primary から 24 色を導出（`#449966` 既定） |
+| 角丸 | `SmoothCornerShape`（Figma 風の連続カーブ）。カード 20dp、グループ・リスト・ツールバー・トースト 16dp、ダイアログ 24dp、メニュー 20dp、ボタン・チップ・バッジ・FAB アクションはピル（長辺/2 上限）、入力欄は**上端のみ 4dp** |
+| 影 | `--mb-shadow-1..4` を dp に読み替え、`Modifier.shadow(…, shape = SmoothCornerShape)` で**スクワークルの輪郭に沿った影**。カードはごく薄い 2 層 |
+| ボタン | `filled`（Primary）/`tonal`（Primary Container 中心）/`outlined`（1dp の内側リング）/`text`/`elevated`、size xs〜xl、押下で `scale(0.985)` |
+| テキスト入力 | Material 2 風の塗り（`surfaceContainerHigh`）＋下端 1dp の線、フォーカスで `surfaceContainer`＋Primary の下線、キャレットは Primary |
+| プルダウン | 同じ M2 風フィールド＋シェブロン回転。メニューは角丸 20dp・**外枠の余白なし**・行の角丸 0・選択中は背景を変えず**右端のチェックだけ** |
+| 進捗 | 横長は 6dp トラック＋Primary バー（幅 260ms）、`variant="linear"` は 40% のバーが左から右へループ、不確定は**スネークスピナー**（回転＋円弧の伸縮） |
+| トースト | 画面下中央・`inverseSurface`・角丸 16dp・拡大しながらフェード、3.6 秒で自動的に閉じる。**エラートーストは Error 色・アニメなし**・1 行省略 |
+| チャット | 受信は Primary Container / 送信は Primary（`onPrimary`）、影なし、送信側だけ右下 4dp |
+| コントロール | チェックボックスは 24dp・6dp 角丸＋**パス描画アニメ**、スイッチは 52×32 のトラック＋ノブが 22→24dp で 18dp 移動、ラジオはドットの拡大 |
+| リップル | **なし**（`indication = null`）。押下の手応えはスケールのみ |
+| レイアウト | ウィンドウ幅 880dp・バー 920dp、カード内 20dp、リスト行 60dp、タブ 48dp、FAB 60dp（右 20 / 下 24）、ボトムナビは本文の兄弟 |
+
+## Web 版と同じ動き
+
+`Motion.kt` が `renderer/web/motion.js` の数値を持ち、`Renderer.kt` が Compose で再生します。
+
+| 対象 | 動き |
+|---|---|
+| `transition="smooth"` | 押した要素の矩形を実測し、その位置・サイズから**クロップを解きながら**中心へ拡大（`cubic-bezier(0.65, 0.29, 0.01, 1)` / 420ms）。背後は `scale(0.94)` と暗幕（ブラーなし） |
+| `transition="fullscreen"` | 新画面は右端から**左 50% クロップ**を解きながら中央へ、旧画面は `-50%` スライド＋暗転 |
+| `transition="instant"` | 即時切替 |
+| `back()` | smooth / fullscreen とも**逆再生**で元の矩形・元の位置へ戻る（開いたときの矩形を記憶） |
+| ダイアログ | 背景 36% の暗幕＋0.92→1 のスケールとフェード（外側タップで閉じる） |
+| ボトムシート / サイドバー | 下 / 左からスライド（340 / 320ms、閉じは `cubic-bezier(1, 0, .52, .94)`）＋暗幕 |
+| `UI.show/hide` | 高さ＋フェード（240ms）。子は自然な高さで測ってから畳む |
+| 数値・テキスト | 数値は増減方向へ上下フェード、それ以外はクロスフェード（180ms） |
+| スイッチ / チェック / タブ / ナビ | ノブ移動・パス描画・インジケータのスライド・選択ピルの拡大 |
+
+`transition` の優先順位は **押した要素 → 遷移元の `<window>` → manifest → `smooth`**（Web と同じ）。
 
 ## Wren API
 
@@ -127,7 +168,7 @@ AppLauncher.packageName()   // 自分自身のパッケージ名
 
 ## テスト
 
-`./gradlew testDebugUnitTest` で 46 件。主な内容:
+`./gradlew testDebugUnitTest` で 76 件。主な内容:
 
 - `ParserTest` — 要素・属性・エンティティ・断片・エラー位置
 - `ValidatorTest` — 属性型、`radius` 禁止、親子規則、重複 id / value、slider/progress の相関、DOM 属性変更
@@ -139,12 +180,22 @@ AppLauncher.packageName()   // 自分自身のパッケージ名
   リポジトリの Example（counter / kit / http-time / navigation / expressive / showcase / brand-theme /
   dialog / components / app-launcher）が Android ランタイムで起動すること
 - `AppLaunchPolicyTest` — パッケージ名検証、`IntentSpec`（MAIN / VIEW / ACTION / URI）の組み立てとエラー
+- `SmoothCornerShapeTest` — 提示された定数と式、公開制御点表、4 辺＋12 本の 3 次ベジェと時計回り、
+  矩形内収容、x / y 対称、`r = 短辺/2` の円弧近似、角ごとの半径（上端のみ・1 角のみ 4dp）、ピル、
+  退化入力（`w=0` / `h=0` / `NaN` / `r=0` / 半径 > 短辺/2）で NaN が出ないこと
+- `MosaicMotionTest` — `transition` の解釈、`radiusCap`、`smoothGeometry`（スケール・中心移動・クロップ・
+  ローカル半径・可視矩形）、`cropInsets`、補間、数値の増減方向、時間とイージングの定数
+- `RendererTransitionTest` — 前進は押した要素の矩形から始まること、戻りは記憶した矩形への逆再生、
+  `instant` はアニメなし、要素の `transition` がウィンドウより優先されること、履歴の深さ
 
 ## 既知の制約
 
 - `minSdk 26`（Chicory の要件）。
 - `Notify.requestPermission` はホスト Activity の権限フローを代行しないため、現在の許可状態を返します。
 - `Download` は API 29+ で MediaStore の Downloads、それ以前はアプリ専用外部領域に保存します。
-- 画面遷移アニメーションは Compose 標準の切り替えで、Web 版のクロップ＋長辺スケール表現とは異なります
-  （`transition` 属性は受理・検証しますが、Android では簡略化）。
+- `UI.alert` は Web の「押した文字がブラーで消え、新内容がブラーから現れる」演出までは行わず、
+  暗幕＋スケール／フェードで表示します。
+- `caret="smooth"`（光学カーソル）と `list sortable`（ドラッグ並び替え）は未移植です。Web の hover 表現は
+  タッチに無いため、押下（scale / 色）だけを再現しています。
 - `image` の `src` はアプリ相対パス（asset）に対応。ネットワーク画像は未対応です。
+- 実機・エミュレータでの目視確認はこの環境では行っていません（APK のビルドと JVM テストまで）。

@@ -12,7 +12,7 @@ UI とロジックを完全に分離し、UI ツリーをネイティブな UI �
 - イベント管理（一意性、未定義ハンドラ検出、Wren 実行エラー報告、画面切替・埋め込み破棄時の解除）
 - Web Renderer（DOM 生成、部分更新、**全画面ウィンドウ**、**Material 3 Expressive**、**アプリ内モーダルダイアログ**）
 - **ブランドカラー 1 色から派生する配色**（`#449966` が既定。`manifest.json` / `<window primary>` で変更）
-- **スクワークル（連続カーブ角丸）**: Figma の corner smoothing / iOS の連続カーブ（1 コーナー 3 本の 3 次ベジェ）を `renderer/web/squircle.js` に移植し、**塗りを持つ全サーフェス**（カード・ボタン・チップ・バッジ・リスト・アコーディオン・ツールバー・入力欄・プルダウン・メニュー・ダイアログ・シート・サイドバー・トースト・チャットバブル・FAB・画像）を `clip-path: path(...)` で切り抜きます。寸法は `ResizeObserver` で実測して再計算し、影は `filter: drop-shadow()` で**スクワークルの輪郭に沿った柔らかい影**として描きます（Chrome / Safari 対応）
+- **スクワークル（連続カーブ角丸）**: Figma の corner smoothing / iOS の連続カーブ（1 コーナー 3 本の 3 次ベジェ）を `renderer/web/squircle.js` に移植し、**塗りを持つ全サーフェス**（カード・ボタン・チップ・バッジ・リスト・アコーディオン・ツールバー・入力欄・プルダウン・メニュー・ダイアログ・シート・サイドバー・トースト・チャットバブル・FAB・画像）を `clip-path: path(...)` で切り抜きます。寸法は `ResizeObserver` で実測して再計算し、影は `filter: drop-shadow()` で**スクワークルの輪郭に沿った柔らかい影**として描きます（Chrome / Safari 対応）。Android も同じ式の `SmoothCornerShape`（`Squircle`）で全サーフェスを描き、影は `Outline.Generic` をそのまま渡して輪郭に沿わせます
 - **画面遷移モード 3 種**（`smooth` = 押した要素の中心・長辺スケール＋クロップから全画面へ、背景は `scale(0.94)` ＋暗転、戻りは同じタイムラインで逆再生＆スクロール位置復元、`fullscreen` = 新画面は右端から左 50% クロップ解除、旧画面は左へ 50vw スライド＋暗転、`instant` = 即時。戻るときもモードを維持）
 - **リソースベースの多言語対応**（`manifest.json` の `locales` / `defaultLocale`、言語別 JSON、UI の `@string/key`、Wren の `I18n.locale` / `I18n.setLocale` / `I18n.t` / `I18n.has`、ブラウザ言語の自動選択とライブ切替）
 - **ボトムシート**、**ボトムナビゲーションバー**、**ツールバー**、**チャットバブル**、**並び替え可能リスト**、**不揃いボタングループ**、**スナックバー / トースト**（アクション付き）、**0f8 アイコン 100 種のローカル同梱**
@@ -25,7 +25,7 @@ UI とロジックを完全に分離し、UI ツリーをネイティブな UI �
 - **Wren からの非同期 HTTP リクエスト**（`HTTP.get`、コールバック連携、エラー通知）
 - **Web プラットフォーム API**（`Clipboard` のコピー／ペースト、`Download` のテキスト／URL 保存、`Device` のバッテリー・通信・端末情報・通信変化、`Location` の取得と `assign` / `replace` / `open`、Web 通知の `Notify`）
 - **動的 DOM 操作（`DOM.*`）**（要素の生成・XML 断片パース・追加／先頭挿入／指定位置挿入・置換・削除・クリア・`setContent`・属性／テキストの読み書き削除・動的イベントバインド。既存の検証・禁止制約・差分描画を維持）
-- **Android（Jetpack Compose）ホスト**（`android/`）: 同じ `.ui` / Wren アプリを Material 3 で描画。全コンポーネント対応、
+- **Android（Jetpack Compose）ホスト**（`android/`）: 同じ `.ui` / Wren アプリを、**Web 版と同じ配色・角丸・動き**で描画（`SmoothCornerShape` のスクワークル、Web 互換の画面遷移）。全コンポーネント対応、
   ブランドカラー配色、状態・イベント・i18n・Storage・HTTP・DOM API を Kotlin に移植。Wren VM は Web と同一の wasm を
   JVM/Android 用 WebAssembly ランタイム **Chicory** で実行
 - **`AppLauncher`（Android のみ）**: Wren から他のアプリを直接起動 —
@@ -124,7 +124,7 @@ wren/
 android/
   settings.gradle.kts / gradle/libs.versions.toml
   runtime/              # mosaicboard-runtime（Kotlin + Compose）。parser / validator / i18n / state / storage /
-                        # runtime / WrenEngine(Chicory) / Renderer / Theme / Platform / AndroidPlatform
+                        # runtime / WrenEngine(Chicory) / Renderer / Widgets / SmoothCornerShape / Motion / Theme / Platform / AndroidPlatform
   app/                  # デモホスト。examples/ をそのまま asset として同梱し、一覧から起動
 web/
   index.html, app.js, style.css  # ブラウザ用シェル（Examples ▾ ランチャー付き）
@@ -617,13 +617,16 @@ Wren から実行中の UI ツリー（＝実 DOM）を追加・削除・変更�
 ## Android（Jetpack Compose）版
 
 `android/` に **Kotlin + Jetpack Compose** のホスト実装があります。UI 言語・検証規則・状態・イベント・
-i18n・Storage・HTTP・DOM API は Web 版と同じ仕様で、描画だけが Material 3 のネイティブウィジェットになります。
+i18n・Storage・HTTP・DOM API は Web 版と同じ仕様です。**描画は Material 3 の既定見た目ではなく、Web 版の
+`style.css` / `theme.js` / `motion.js` を Compose で再現**しています（同じ配色、同じスクワークル角丸、
+Material 2 風の入力欄とプルダウン、スネークスピナー、トースト／エラートースト、Web 互換の画面遷移）。
+画面遷移は押した要素の矩形を実測し、`clip-path` 相当のクロップを解きながら拡大します（戻りは逆再生）。
 Wren VM は Web と同じ公式実装の wasm を、JVM/Android で動く WebAssembly ランタイム
 [Chicory](https://github.com/dylibso/chicory) で実行します（C の再ビルドも JNI も不要）。
 
 ```sh
 cd android
-./gradlew testDebugUnitTest      # JVM 単体テスト（46 件）
+./gradlew testDebugUnitTest      # JVM 単体テスト（76 件）
 ./gradlew :app:assembleDebug     # app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -677,7 +680,7 @@ class App {
 
 ```sh
 node --test tests/*.test.mjs      # Web: 単体テスト（194 件）
-cd android && ./gradlew testDebugUnitTest   # Android: JVM 単体テスト（46 件）
+cd android && ./gradlew testDebugUnitTest   # Android: JVM 単体テスト（76 件）
 cd android && ./gradlew :app:assembleDebug  # Android: デバッグ APK
 python3 tests/e2e/browser_check.py  # ブラウザ E2E（要 Playwright + Chromium、任意）
 ```
@@ -775,7 +778,7 @@ Web 用 `mosaicboard-wren.wasm` は同一ツールチェーンで**バイト単�
 - 通常の状態更新では全再構築しません（全画面の再構築は画面遷移時のみ）。動的 DOM 操作では対象のサブツリー／親ウィジェットだけを挿入・削除・再構築し、画面全体の再マウントは行いません。遷移アニメーション中だけは旧画面の DOM が残ります（リスナーは解除済み）。
 - 動的 DOM の制限: `<embed>` は実行時に追加できません。`DOM.create` / `DOM.createFromXml` のルートは `id` 属性を持てる要素に限られます（`tab` / `option` / `radio` 自体は親コンポーネントの XML 経由で追加）。`DOM.append` にテキストのみは渡せません（`setText` / `setContent`）。`DOM.clear` / `DOM.remove` / `DOM.setContent` は `select` / `tabs` / `radio-group` / `bottom-nav` / `list` など子を 1 つ以上必要とするコンポーネントを空にすると検証エラーになります。リッチテキスト、画像アセットの存在確認は未対応です。
 - 角丸・色・影を UI ファイルから指定する属性はありません（`button radius` などは検証エラー）。デザインシステム側の値（CSS 変数とサイズトークン）で統一する方針です。
-- アニメーションは Web Renderer のみの実装です（他プラットフォームの Renderer は未実装）。`prefers-reduced-motion: reduce` では即時反映になります。
+- アニメーションは Web Renderer と Android Renderer の両方で実装しています（画面遷移・ダイアログ・シート・ノブ・チェックパス・show/hide・数値フェード）。`prefers-reduced-motion: reduce` では Web が即時反映になります。
 - 遷移アニメーションの戻り先は新規にマウントされますが、**履歴に記録した `.mb-window-content` と各 `.mb-scroll` のスクロール位置を復元**します（`smooth` / `fullscreen` / `instant` 共通）。ウィンドウ内の各スクロール要素は DOM 順で対応付けています。
 - 多言語の文字列リソースはフラットな JSON（key → string）のみで、複数形・補間・RTL・数値/日付フォーマットは未対応です。`@string/key` の展開は UI ツリーのテキストと文字列属性が対象です。
 - `<tab panel="...">` のパネル開閉は Renderer が行うため、同じパネルを Wren の `UI.show` / `UI.hide` と併用しないでください。
