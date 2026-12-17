@@ -3,7 +3,8 @@
 HTML 風の簡潔な UI 記述言語（`.ui`）と軽量組み込みスクリプト言語 **Wren** を組み合わせた、クロスプラットフォーム UI ランタイムです。
 UI とロジックを完全に分離し、UI ツリーをネイティブな UI 要素へ描画します。
 
-現在は **Web 向け実装（Phase 1〜3 + Web 拡張 + Material 3 Expressive + 大型拡張）** を公開しています。
+現在は **Web 向け実装（Phase 1〜3 + Web 拡張 + Material 3 Expressive + 大型拡張）** と
+**Android 向け実装（Jetpack Compose ホスト、Wren は WebAssembly のまま実行）** を公開しています。
 
 - UI パーサー / 検証 / UI ツリー生成
 - 公式 Wren VM 0.4.0 を WebAssembly にビルドしてブラウザ上で実行（CDN・外部ネットワーク不要）
@@ -23,6 +24,12 @@ UI とロジックを完全に分離し、UI ツリーをネイティブな UI �
 - **Wren からの非同期 HTTP リクエスト**（`HTTP.get`、コールバック連携、エラー通知）
 - **Web プラットフォーム API**（`Clipboard` のコピー／ペースト、`Download` のテキスト／URL 保存、`Device` のバッテリー・通信・端末情報・通信変化、`Location` の取得と `assign` / `replace` / `open`、Web 通知の `Notify`）
 - **動的 DOM 操作（`DOM.*`）**（要素の生成・XML 断片パース・追加／先頭挿入／指定位置挿入・置換・削除・クリア・`setContent`・属性／テキストの読み書き削除・動的イベントバインド。既存の検証・禁止制約・差分描画を維持）
+- **Android（Jetpack Compose）ホスト**（`android/`）: 同じ `.ui` / Wren アプリを Material 3 で描画。全コンポーネント対応、
+  ブランドカラー配色、状態・イベント・i18n・Storage・HTTP・DOM API を Kotlin に移植。Wren VM は Web と同一の wasm を
+  JVM/Android 用 WebAssembly ランタイム **Chicory** で実行
+- **`AppLauncher`（Android のみ）**: Wren から他のアプリを直接起動 —
+  `AppLauncher.openPackage(package)` / `canOpenPackage(package)` / `openIntent(uri, package)` / `packageName()`。
+  リンクだけでなくアプリを開ける（Android 11+ の `<queries>` と未インストール時の安全なエラーに対応）
 - ファイル名・行・列・要素・原因付きのエラー報告（画面には約 20 文字の即時エラートースト、詳細はコンソールログ）とレベル付きログ
 
 ![Kit example](docs/screenshots/kit.png)
@@ -68,6 +75,7 @@ http://127.0.0.1:8080/web/?app=../examples/errors/runtime-error/manifest.json
 | `dialog` | `UI.alert` の独自モーダルダイアログ（OK ボタン / Enter / Escape、連続アラートのキュー） |
 | `http-time` | `HTTP.get` でローカル擬似時間 API と公開時間 API から現在時刻を取得・表示。読み込み中はカードの上に**横長の不確定ループ**（`<progress variant="linear"/>`）を表示 |
 | `platform-dom` | **Web プラットフォーム API と動的 DOM の総合デモ**：Clipboard のコピー／ペースト、Download のテキスト／URL 保存、Device のバッテリー／通信／端末情報／通信変化監視、Location の表示と assign / replace / open、Web 通知の許可・要求・表示、`DOM.create` / `createFromXml` / `append` / `prepend` / `insertBefore` / `replace` / `remove` / `clear` / `setContent` / `setAttr` / `getAttr` / `removeAttr` / `setText` / `getText` / `exists` / `children` / `parent` / `on` をすべて操作 |
+| `app-launcher` | **Android 専用デモ**: パッケージ名での直接起動（Settings / Chrome）、`canOpenPackage` による存在確認、Maps の `geo:` ディープリンク、`mailto:`、`intent:` URI、アクション名（Wi-Fi 設定）、`Location.open`。Web では起動 API が無いため一覧に出ません |
 | `showcase` | 画像・show/hide・alert・log・画面遷移の基本ショーケース |
 | `errors/*` | 構文エラー・未定義ハンドラ・実行時エラーの表示確認用 |
 
@@ -106,10 +114,16 @@ renderer/web/
   caret.js              # caret="smooth" の光学カーソル（ミラー計測、入力中は点滅停止、IME 中は無効化）
   web-platform.js       # ブラウザ実装のプラットフォームサービス（Clipboard / Download / Device / Location / Notification、遷移フック付き）
 wren/
-  bridge.c              # C ブリッジ（UI/Storage/HTTP/I18n/Clipboard/Download/Device/Location/Notify/DOM foreign メソッド、mb_wren_* エクスポート）
-  build.sh              # wasi-sdk による wasm ビルド
+  bridge.c              # C ブリッジ（UI/Storage/HTTP/I18n/Clipboard/Download/Device/Location/Notify/DOM、MB_ANDROID 時は AppLauncher も）
+  build.sh              # wasi-sdk による wasm ビルド（MB_ANDROID=1 で Android 用モジュール）
   vendor/wren/          # 公式 Wren 0.4.0 ソース（MIT、無改変）
-  dist/mosaicboard-wren.wasm  # ビルド済み wasm（同梱）
+  dist/mosaicboard-wren.wasm          # Web 用のビルド済み wasm（同梱、Android ビルドでは変更しない）
+  dist/mosaicboard-wren-android.wasm  # Android 用（AppLauncher バインディング付き）
+android/
+  settings.gradle.kts / gradle/libs.versions.toml
+  runtime/              # mosaicboard-runtime（Kotlin + Compose）。parser / validator / i18n / state / storage /
+                        # runtime / WrenEngine(Chicory) / Renderer / Theme / Platform / AndroidPlatform
+  app/                  # デモホスト。examples/ をそのまま asset として同梱し、一覧から起動
 web/
   index.html, app.js, style.css  # ブラウザ用シェル（Examples ▾ ランチャー付き）
   icons.css             # 0f8 アイコン 100 種（mask 画像、オフライン同梱、自動生成）
@@ -547,10 +561,71 @@ Wren から実行中の UI ツリー（＝実 DOM）を追加・削除・変更�
 
 `name` と `entry.ui` / `entry.wren` は必須。`theme.primary` は `#RGB` / `#RRGGBB` のみ。`transition` は `smooth` / `fullscreen` / `instant`（省略時 `smooth`）。`defaultLocale` はロケールタグ（`en`, `ja-JP` など）、`locales` はロケールタグ→ JSON パスの対応で、`defaultLocale` は `locales` のキーのいずれかでなければなりません。未知のフィールドは `MANIFEST_INVALID` で拒否（画面構造やロジックは書けません）。パスは manifest.json からの相対パスです。
 
+## Android（Jetpack Compose）版
+
+`android/` に **Kotlin + Jetpack Compose** のホスト実装があります。UI 言語・検証規則・状態・イベント・
+i18n・Storage・HTTP・DOM API は Web 版と同じ仕様で、描画だけが Material 3 のネイティブウィジェットになります。
+Wren VM は Web と同じ公式実装の wasm を、JVM/Android で動く WebAssembly ランタイム
+[Chicory](https://github.com/dylibso/chicory) で実行します（C の再ビルドも JNI も不要）。
+
+```sh
+cd android
+./gradlew testDebugUnitTest      # JVM 単体テスト（46 件）
+./gradlew :app:assembleDebug     # app/build/outputs/apk/debug/app-debug.apk
+```
+
+`app` は `examples/` をそのまま asset に同梱するので、APK を入れると Example の一覧から
+counter / kit / http-time / navigation / expressive / components / brand-theme / dialog / showcase /
+platform-dom / **app-launcher** を起動できます。
+
+### リンクだけでなく「アプリを開く」
+
+Web の `Location.open(url)` に相当する URL 起動に加えて、Android では Wren から他のアプリを直接起動できます。
+
+```wren
+class App {
+  construct new() {}
+
+  openSettings() {
+    if (!AppLauncher.canOpenPackage("com.android.settings")) {
+      UI.toast("Settings is not available")
+      return
+    }
+    AppLauncher.openPackage("com.android.settings")
+  }
+
+  openMaps() {
+    AppLauncher.openIntent("geo:35.6812,139.7671?q=Tokyo+Station", "com.google.android.apps.maps")
+  }
+
+  openWifi() {
+    AppLauncher.openIntent("android.settings.WIFI_SETTINGS")
+  }
+}
+```
+
+| メソッド | 用途 |
+|---|---|
+| `AppLauncher.canOpenPackage(package)` | インストール済み／起動可能かを Bool で返す |
+| `AppLauncher.openPackage(package)` | パッケージ名でアプリを直接起動 |
+| `AppLauncher.openIntent(uri)` / `openIntent(uri, package)` | `intent:` URI・スキーム付き URI・アクション名を解釈して起動（アプリ固定可） |
+| `AppLauncher.packageName()` | 自分自身のパッケージ名 |
+
+- パッケージ名は `com.example.app` 形式で検証し、不正・未インストール・不可視・ハンドラ無しは
+  Wren の `UI_API_ERROR` として返ります（アプリは落ちません）。
+- **Android 11+ のパッケージ可視性**のため、ホストアプリの `AndroidManifest.xml` の `<queries>` に
+  起動したいパッケージ／Intent を宣言してください（デモは宣言済み）。
+- `Location.open("app://com.android.settings")` でも同じ経路でアプリを起動します。
+
+`minSdk` は 26（Chicory の要件）。コンポーネント対応・テスト内容・既知の制約は
+[android/README.md](android/README.md) にまとめています。
+
 ## 品質・テスト
 
 ```sh
-node --test tests/*.test.mjs      # 単体テスト（180 件）
+node --test tests/*.test.mjs      # Web: 単体テスト（180 件）
+cd android && ./gradlew testDebugUnitTest   # Android: JVM 単体テスト（46 件）
+cd android && ./gradlew :app:assembleDebug  # Android: デバッグ APK
 python3 tests/e2e/browser_check.py  # ブラウザ E2E（要 Playwright + Chromium、任意）
 ```
 
@@ -621,13 +696,27 @@ python3 tests/e2e/browser_check.py  # ブラウザ E2E（要 Playwright + Chromi
 WASI_SDK_PATH=/path/to/wasi-sdk sh wren/build.sh
 ```
 
+Android 用モジュール（`AppLauncher` の foreign メソッド入り）は次のとおりです。Wren 本体はどちらも無改変です。
+
+```sh
+MB_ANDROID=1 WASI_SDK_PATH=/path/to/wasi-sdk sh wren/build.sh
+# -> wren/dist/mosaicboard-wren-android.wasm
+```
+
+Web 用 `mosaicboard-wren.wasm` は同一ツールチェーンで**バイト単位で再現**でき、Android 版の追加分は
+`-DMB_ANDROID=1` のときだけリンクされます。
+
 詳細（Wren のライセンス・依存・移植性、ビルドフラグ、wasm の import/export、NativeLayout の調査結果）は
 [wren/README.md](wren/README.md) と [docs/design-notes.md](docs/design-notes.md) を参照してください。
 
 ## 実装範囲と未実装
 
-- **未実装**: Android Renderer（Kotlin/Compose + JNI）、iOS Renderer（SwiftUI + C ブリッジ）、no_std 環境、`Platform.*` の汎用 API、画面遷移パラメータ渡し、埋め込み画面専用の Wren ロジック（埋め込み先はエントリーと同じ `App` クラスを共有）、`Storage` のネイティブ実装（現状は Web の `localStorage` とメモリのみ）。
-- `Clipboard` / `Download` / `Device` / `Location` / `Notify` / `DOM.*` は **Web 実装のみ**です（Android Compose 版は後続タスク）。Node ではヘッドレス実装（クリップボード・通知は未対応、battery は `supported:false`、Device.info 等は安全な既定値）が動きます。
+- **実装済み**: Web Renderer（DOM）、**Android Renderer（Kotlin + Jetpack Compose、`android/`）**。
+  Android では `Clipboard` / `Download` / `Device` / `Location` / `Notify` / `DOM.*` も動作し、
+  Android 専用の `AppLauncher`（アプリ起動）が加わります。詳細は [android/README.md](android/README.md)。
+- **未実装**: iOS Renderer（SwiftUI + C ブリッジ）、デスクトップ Renderer、no_std 環境、`Platform.*` の汎用 API、
+  画面遷移パラメータ渡し、埋め込み画面専用の Wren ロジック（埋め込み先はエントリーと同じ `App` クラスを共有）。
+  Node ではヘッドレス実装（クリップボード・通知は未対応、battery は `supported:false`、Device.info 等は安全な既定値）が動きます。
 - 通常の状態更新では全再構築しません（全画面の再構築は画面遷移時のみ）。動的 DOM 操作では対象のサブツリー／親ウィジェットだけを挿入・削除・再構築し、画面全体の再マウントは行いません。遷移アニメーション中だけは旧画面の DOM が残ります（リスナーは解除済み）。
 - 動的 DOM の制限: `<embed>` は実行時に追加できません。`DOM.create` / `DOM.createFromXml` のルートは `id` 属性を持てる要素に限られます（`tab` / `option` / `radio` 自体は親コンポーネントの XML 経由で追加）。`DOM.append` にテキストのみは渡せません（`setText` / `setContent`）。`DOM.clear` / `DOM.remove` / `DOM.setContent` は `select` / `tabs` / `radio-group` / `bottom-nav` / `list` など子を 1 つ以上必要とするコンポーネントを空にすると検証エラーになります。リッチテキスト、画像アセットの存在確認は未対応です。
 - 角丸・色・影を UI ファイルから指定する属性はありません（`button radius` などは検証エラー）。デザインシステム側の値（CSS 変数とサイズトークン）で統一する方針です。

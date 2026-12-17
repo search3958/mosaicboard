@@ -439,6 +439,16 @@ static void notify_permission(WrenVM* wren) { web_simple(wren, 15, "Notify.permi
 static void notify_request_permission(WrenVM* wren) { web_simple(wren, 16, "Notify.requestPermission", 1, 1, 0); }
 static void notify_show(WrenVM* wren) { web_simple(wren, 17, "Notify.show", 5, 1, 0); }
 
+#ifdef MB_ANDROID
+// AppLauncher (ops 40..43) — Android package launching / visibility.
+// The host decides how to resolve a package name; the bridge only marshals
+// strings so no platform detail leaks into the VM.
+static void app_open_package(WrenVM* wren) { web_simple(wren, 40, "AppLauncher.openPackage", 1, 1, 0); }
+static void app_can_open_package(WrenVM* wren) { web_simple(wren, 41, "AppLauncher.canOpenPackage", 1, 1, 2); }
+static void app_open_intent(WrenVM* wren) { web_simple(wren, 42, "AppLauncher.openIntent", 2, 1, 0); }
+static void app_package_name(WrenVM* wren) { web_simple(wren, 43, "AppLauncher.packageName", 0, 0, 1); }
+#endif
+
 // DOM (ops 20..37)
 static void dom_create(WrenVM* wren) { web_simple(wren, 20, "DOM.create", 2, 2, 1); }
 static void dom_create_from_xml(WrenVM* wren) { web_simple(wren, 21, "DOM.createFromXml", 1, 1, 1); }
@@ -550,6 +560,16 @@ static WrenForeignMethodFn bindForeignMethod(WrenVM* wren, const char* module,
     if (strcmp(signature, "info_()") == 0) return device_info;
     return NULL;
   }
+#ifdef MB_ANDROID
+  if (strcmp(class_name, "AppLauncher") == 0)
+  {
+    if (strcmp(signature, "openPackage_(_)") == 0) return app_open_package;
+    if (strcmp(signature, "canOpenPackage_(_)") == 0) return app_can_open_package;
+    if (strcmp(signature, "openIntent_(_,_)") == 0) return app_open_intent;
+    if (strcmp(signature, "packageName_()") == 0) return app_package_name;
+    return NULL;
+  }
+#endif
   if (strcmp(class_name, "Location") == 0)
   {
     if (strcmp(signature, "href_()") == 0) return location_href;

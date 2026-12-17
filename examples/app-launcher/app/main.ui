@@ -1,0 +1,50 @@
+<window title="App launcher">
+  <column padding="4" spacing="12">
+    <text size="22">Open other apps</text>
+    <text size="13">mosaicboard does not stop at links: Wren can launch installed apps by package name, open deep links in a specific app, or send a custom action. Android 11+ only reveals packages listed in the host's &lt;queries&gt;.</text>
+    <text id="status" bind="status" size="13">Checking installed apps…</text>
+
+    <card>
+      <text size="16">Package name</text>
+      <text size="13">AppLauncher.openPackage(package) starts another app directly.</text>
+      <row spacing="8">
+        <button id="settings" on-click="openSettings" icon="settings">Settings</button>
+        <badge>com.android.settings</badge>
+      </row>
+      <row spacing="8">
+        <button id="chrome" variant="tonal" on-click="openChrome" icon="open_in_new">Chrome</button>
+        <badge>com.android.chrome</badge>
+      </row>
+    </card>
+
+    <card>
+      <text size="16">Deep links</text>
+      <text size="13">AppLauncher.openIntent(uri, package) opens a URI, optionally pinned to one app.</text>
+      <row spacing="8">
+        <button variant="tonal" on-click="openMaps" icon="home">Tokyo Station in Maps</button>
+        <button variant="outlined" on-click="openMail" icon="send">Mail compose</button>
+      </row>
+      <row spacing="8">
+        <button variant="text" on-click="openAppDetails" icon="info">This app's settings</button>
+      </row>
+    </card>
+
+    <card>
+      <text size="16">Links and actions</text>
+      <text size="13">Location.open(url) opens the browser; an action name opens a system screen.</text>
+      <row spacing="8">
+        <button variant="tonal" on-click="openWebsite" icon="open_in_new">Open website</button>
+        <button variant="outlined" on-click="openWifiSettings" icon="wifi_3">Wi‑Fi settings</button>
+      </row>
+    </card>
+
+    <card>
+      <text size="16">What this app sees</text>
+      <text id="packageName" bind="packageName" size="13">-</text>
+      <row spacing="8">
+        <button variant="text" on-click="refresh" icon="refresh">Check again</button>
+        <button variant="text" on-click="tellMissing" icon="block">Explain a miss</button>
+      </row>
+    </card>
+  </column>
+</window>

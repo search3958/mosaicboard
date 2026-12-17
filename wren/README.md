@@ -11,13 +11,19 @@ Only the VM sources under `src/vm` and `include/wren.h` are vendored, unmodified
 - binds the `UI` foreign static methods (`set`, `get`, `show`, `hide`, `navigate`, `alert`, `log`, `back`, `canBack`),
 - binds the `Storage` / `I18n` foreign static methods and the `HTTP` foreign static method `get_(url, onSuccess, onError)` used by the Wren `HTTP.get` wrapper,
 - binds the Web platform / DOM foreign static methods: `Clipboard` (`writeText_`, `readText_`), `Download` (`saveText_`, `saveUrl_`), `Device` (`battery_`, `network_`, `onNetworkChange_`, `info_`), `Location` (`href_` / `pathname_` / `search_` / `hash_` / `assign_` / `replace_` / `open_`), `Notify` (`permission_`, `requestPermission_`, `show_`) and `DOM` (`create_` … `on_`),
-- exposes `mb_wren_*` functions for the JavaScript engine (`core/wren-engine.js`).
+- with `-DMB_ANDROID=1` also binds `AppLauncher` (`openPackage_`, `canOpenPackage_`, `openIntent_`, `packageName_`) on web ops 40..43, used by the Jetpack Compose host in `android/` to launch other Android apps,
+- exposes `mb_wren_*` functions for the JavaScript engine (`core/wren-engine.js`) and the Android engine (`android/runtime/.../WrenEngine.kt`).
 
 ## Build
 
 ```sh
-WASI_SDK_PATH=/path/to/wasi-sdk sh wren/build.sh
+WASI_SDK_PATH=/path/to/wasi-sdk sh wren/build.sh            # web module
+MB_ANDROID=1 WASI_SDK_PATH=/path/to/wasi-sdk sh wren/build.sh  # Android module (+ AppLauncher)
 ```
+
+The web module is reproducible byte-for-byte with the pinned wasi-sdk 35 toolchain; the Android module
+differs only by the `AppLauncher` bindings (+~490 bytes) and is loaded by the Compose host through
+Chicory. `android/` copies `dist/mosaicboard-wren-android.wasm` into the runtime resources at build time.
 
 Tested with wasi-sdk 35 (clang 23.1.6, target `wasm32-wasip1`). The output
 `wren/dist/mosaicboard-wren.wasm` (about 437 KB) is committed so the web

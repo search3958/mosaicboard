@@ -561,3 +561,104 @@ class HTTP {
 - 単純コンテナ（`column` / `row` / `scroll` / `frame` / `grid` / `list`（sortable 以外）/ `accordion` / `button-group`）への append / prepend / insertBefore / remove は対象 DOM だけを操作する。複合ウィジェット（`card` / `window` / `toolbar` / `sidebar` / `bottom-sheet` / `accordion-item` / `list-item`（sortable 含む）/ `chat-bubble` / `fab` / `tabs` / `bottom-nav` / `select` / `radio-group`）や `replace` / `clear` / `setContent` は、影響する親ウィジェットを `refreshElement` で再構築する（ホスト側の `_mbTabs` / `_mbItems` 等の内部参照を壊さないため）。`option` / `radio` / `tab` / `bottom-nav-item` / `fab-action` のように親が描画する子の属性変更は、子ではなく親ホストを再構築する。
 - 動的に追加したボタン等も `_createElement` を通るため、M3 のピル角丸キャップ（長辺 / 2 上限）・`_listen` 登録・`data-mb-*` 属性が自動で付く。E2E で `beforeBtn` の角丸が 999px にならず長辺 / 2 以下であることを確認した。
 - 既知の限界: 属性変更は差分パッチではなく対象 DOM の再構築で反映するため、その要素内の入力フォーカスやスクロール位置はリセットされうる。`setContent` 等で大量の DOM を作り直す場合も同様。`DOM.getAttr` の未設定値は `""`（null との区別なし）。`DOM.children` は id を持つ直下要素のみを JSON 配列で返す（`option` 等 id を持てない子は含まれない）。
+
+## 20. Android 版（Jetpack Compose ホスト）
+
+### 目的と方針
+
+「Web で動く `.ui` / Wren アプリを、Android でも同じ意味のままネイティブに動かす」。UI 言語・検証規則・
+状態・イベント・i18n・Storage・HTTP・DOM の仕様は **1 つ**に保ち、プラットフォームごとに差し替えるのは
+「描画」と「プラットフォームサービス」だけ、という Phase 1 からの方針をそのまま Android に適用した。
+ポリシー（何が合法か、どんなエラーか）は Kotlin 側でも同じコード構造・同じエラーコード・同じメッセージに
+なるよう `core/*.js` を移植し、勝手に緩めていない。
+
+### Wren の動かし方（Chicory）
+
+- 公式 Wren 0.4.0 は **無改変**。`wren/vendor/wren` を wasi-sdk で wasm 化したものを、JVM/Android で動く
+  WebAssembly ランタイム **Chicory 1.7.5** で実行する（NDK/JNI 不要、ユニットテストでも同じバイト列を実行）。
+- wasm の import は 7 個だけ（`env.mb_host_*` 5 個 + `wasi_snapshot_preview1.clock_time_get` / `poll_oneoff`）。
+  Kotlin 側はこれを `HostFunction` で実装し、メモリは `Instance.memory()` を毎回引き直して読み書きする
+  （Wren がメモリを grow しても壊れない）。文字列は UTF-8 で受け渡し、`out` バッファの上限超過と
+  `UI` API 例外は JS 版と同じく `-1` + エラー文字列で返し、Wren の foreign 呼び出しが
+  `UI_API_ERROR` として投げ直される。
+- **2 つのモジュールを持つ**: Web 用 `dist/mosaicboard-wren.wasm` は既存のまま（wasi-sdk 35 で
+  バイト単位に再現できることを確認済み）。Android 用 `dist/mosaicboard-wren-android.wasm` は
+  `bridge.c` に `#ifdef MB_ANDROID` で `AppLauncher` の foreign メソッド（web op 40..43）を足したもの。
+  新しい API を足すために **Web 側の成果物と挙動を一切変えない**ことを優先した（Web は Node が無い環境で
+  検証できないため、既存 wasm を触らないのが最も安全）。Wren 本体はどちらも同じソース。
+
+### Android 固有 API: `AppLauncher`
+
+要件は「リンクを開くだけでなく、アプリを開けること」。`Location.open(url)` は http(s) をブラウザに渡すだけ
+なので、パッケージ起動用に別クラスを用意した。
+
+- `openPackage(package)` / `canOpenPackage(package)` / `openIntent(uri, package)` / `packageName()`。
+- **ポリシーは純粋関数**（`AppLaunchPolicy`）に分離し、Android 抜きで単体テストする:
+  パッケージ名の形式検証、`intent:` URI / スキーム付き URI / アクション名の判別、`IntentSpec`（MAIN / VIEW /
+  ACTION / URI_STRING）への変換。Android 層（`AndroidPlatform`）は `IntentSpec` を実際の `Intent` にして
+  `PackageManager` / `startActivity` に渡すだけ。
+- **失敗は例外で返す**: 未インストール・起動アクティビティ無し・`ActivityNotFoundException`・
+  `SecurityException` は `UI_API_ERROR` に変換し、Wren 側で捕捉できる（アプリは落ちない）。
+  `canOpenPackage` は Android 11+ の可視性で見えない場合も `false` を返す。
+- **パッケージ可視性**: ホストアプリの `<queries>` に宣言したものだけが見える。デモは
+  Settings / Chrome / Gmail / Maps / Dialer / Camera / Clock / Play と `VIEW https` / `MAIN LAUNCHER` を宣言。
+  見えないパッケージは「未インストール」と同じ扱いになるため、エラーメッセージで `<queries>` に触れる。
+- `Location.open("app://<package>")` も同じ経路でアプリを起動する（URL 起動とアプリ起動を 1 つの API に集約）。
+
+### ランタイムの移植判断
+
+- **スレッド**: Wren は 1 本の executor 上でのみ実行する（クリック、HTTP 完了、トーストのアクション、
+  画面遷移が同時に VM に入らない）。`UI.set` → 状態購読 → `renderer.invalidate()` はホストの
+  dispatcher（Android では main Handler）にポストする。単体テストは dispatcher を inline にする。
+  これにより Compose の状態更新は常に main スレッドで起きる。
+- **起動順序は JS 版と同じ**: ツリー検証 → embed 展開 → ランタイム検証 → i18n 展開 → install（状態定義）→
+  Wren prelude 解釈 → main.wren 解釈 → `App` クラス存在/コンストラクタ確認 → ハンドラ検証 → インスタンス化 →
+  イベント登録 → マウント。`UI.set` をコンストラクタで呼ぶ例（counter / http-time）がそのまま動く。
+- **エラー**: `MosaicException`（code / file / line / column / element / attribute）を JS と同じ形で持ち、
+  画面にはスナックバーで `code: message` を出し、詳細は logcat に残す。
+- **DOM API**: ツリーを直接編集し、変更後に全体を invalidate する（Web の差分描画に相当する最適化は
+  Compose の再コンポーズに任せる）。検証は `validateUiFragment` / `validateInsertion` /
+  `validateParentChildren` / `validateAttrChange` / `validateAttrRemoval` を document と共有する。
+  削除時は状態購読・イベント・id 索引を解除し、detached ノードは `detached` マップで保持する。
+- **i18n**: `@string/key` の原文を `i18nOrigin*` に保持し、`I18n.setLocale` で再展開してから invalidate する
+  （カタログは Web と同じフォールバック規則）。
+
+### レンダラー
+
+- `MosaicHost` が `renderer.revision` を読むだけで、`invalidate()` のたびにツリー全体を再評価する。
+  node は runtime が直接書き換えるため、別の状態モデルを持たない（二重管理を避ける）。
+- 各コンポーネントは Material 3 の標準ウィジェットへ 1:1 対応（`Button` / `OutlinedButton` / `TextButton` /
+  `ElevatedButton`、`FilterChip`、`OutlinedTextField`、`Checkbox`、`Switch`、`RadioButton`、`Slider`、
+  `LinearProgressIndicator` / `CircularProgressIndicator`、`NavigationBar`、`TabRow`、`FloatingActionButton`、
+  `Card`、`HorizontalDivider`、`DropdownMenu`）。
+- **`radius` / 色 / 影を UI から指定できない**という言語の制約はそのまま効く。配色は
+  `MosaicTheme.scheme(primary)` が Web の `deriveTheme()` と同じ配合（primary から container / on-container /
+  neutral を混色）で `lightColorScheme` を作る。
+- テキスト入力はローカル状態 + `node.value` の同期（外部から `UI.set` されたときだけ反映）にして、
+  1 文字ごとの再コンポーズでカーソルが飛ばないようにした。
+- アイコンは 0f8 の名前を Material Icons に割り当てる（未知の名前は検証で落ちるので、描画時の
+  フォールバックは保険）。
+
+### ビルドとテスト
+
+- `android/` は AGP 9.5.3 / Kotlin 2.3.21 / Compose BOM 2026.02.01。`minSdk 26`（Chicory が
+  `MethodHandle.invokeExact` を使うため。24 では D8 が拒否する）。`compileSdk`/`targetSdk` 36。
+- ビルド環境の制約（4 GB 級 RAM）に合わせ、`gradle.properties` でヒープを絞り、Kotlin を in-process 実行に
+  している（`org.gradle.jvmargs=-Xmx896m`, `kotlin.compiler.execution.strategy=in-process`,
+  `org.gradle.workers.max=1`）。これで daemon の OOM が解消した。
+- Wren wasm はリポジトリに二重で置かず、ビルド時に `wren/dist/mosaicboard-wren-android.wasm` を
+  `build/generated/wren` へコピーして main / test のリソースにする（APK 内ではクラスパスリソース）。
+- テスト 46 件: パーサー、検証（`radius` 拒否含む）、i18n、**Chicory 上での実 Wren 実行**（UI API・数値/真偽値・
+  Storage・I18n・`AppLauncher` の foreign バインディング・ホスト例外の伝播・コンパイルエラーの行）、
+  counter の起動と操作、画面遷移と戻る、i18n ライブ切替、DOM の追加/編集/削除/動的イベント、Storage 永続化、
+  HTTP コールバック、エラー報告、**リポジトリの Example 10 本が Android ランタイムで起動すること**、
+  `AppLaunchPolicy` の Intent 組み立て。
+- APK は `:app:assembleDebug` で生成（`examples/` をそのまま asset に同梱）。
+
+### 既知の制約（Android）
+
+- 遷移アニメーションは Compose 標準（Web のクロップ + 長辺スケール表現は未移植）。`transition` 属性は
+  受理・検証するが、Android では簡略化している。
+- `Notify.requestPermission` は Activity の権限ダイアログを代行せず、現在の許可状態を返す。
+- `Download` は API 29+ で MediaStore、それ以前はアプリ専用外部領域。`image` は asset 相対パスのみ。
+- 実機・エミュレータでの目視確認はこの環境では行っていない（APK のビルドと JVM テストまで）。

@@ -1,0 +1,12 @@
+{
+  "name": "App launcher",
+  "version": "1.0.0",
+  "description": "Android-only demo: check whether other apps are installed and open them (packages, deep links, custom actions)",
+  "entry": {
+    "ui": "app/main.ui",
+    "wren": "app/main.wren"
+  },
+  "runtime": {
+    "logLevel": "info"
+  }
+}
