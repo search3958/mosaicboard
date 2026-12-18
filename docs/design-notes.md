@@ -733,9 +733,62 @@ C (0, ly - d2y) (0, ly - d1y) (0, ly)
   `AppLaunchPolicy` の Intent 組み立て、**スクワークルの幾何**（14 件）、**画面遷移の幾何と状態**（16 件）。
 - APK は `:app:assembleDebug` で生成（`examples/` をそのまま asset に同梱）。
 
+### デザイン精度の合わせ方（数値は CSS から実測）
+
+Web 版と並べて同じに見えることが Android 版の要件なので、寸法・字・色・動きの数値は
+**`web/style.css` から写して 1 か所に置く**（`Design.kt` の `MosaicDesign` / `MosaicElevation`）。
+`DesignParityTest` が CSS（と `caret.js`）をリポジトリから読み、`body` の 15px・行間 1.5・字間 0.005em、
+タイトル 24px / -0.015em、角丸スケール（カード 20 / グループ 16 / フィールド 4 / ダイアログ 24 / メニュー 20）、
+ウィンドウバー 64px・戻る 44px・`margin-left: -8px`、カード 20px・gap 12px、リスト行 60px・14/20px・gap 12px、
+ボタン 48px・0/24px・15px・0.01em、チップ 40px・0/18px、入力欄 52px、プルダウン最小 210px、メニュー最大 360px・行 48px、
+ダイアログ 420/280/26px・アクション gap 8px・margin-top 26px・OK 12/22px、トースト 52px・14px・行間 1.4、
+シートの `max-height: 86%` と 8/20/28px、サイドバー 320px、スピナー 32px、FAB 60px、タブ 48px・0/18px、
+ツールバー 56px、フォーカスリング 3px、カーソルの 90ms と 1.1s（49% 点灯）・700ms 再開 —— を照合する。
+片側だけ変えるとテストが落ちるので、2 つのレンダラが黙ってずれない。
+
+### Web の hover / active をタッチで表す
+
+リップルは全廃のまま。`:hover` の塗り（`surfaceContainerHigh` など）を**押している間の塗り**に、
+`:active` の一段濃い塗りを filled ボタンの押下色に、`:active { transform: scale(.985) }` を `pressScale` に、
+`:focus-visible` の 3px Primary-Tint リングを**形の内側**に描く（スクワークルのクリップで外側は消えるため）。
+対象はボタン・チップ・リスト行・タブ・戻る・チェック/スイッチ・入力欄・プルダウン・メニュー行・
+アコーディオンヘッダー・FAB・トーストのアクション。
+
+### `UI.alert` の拡大とブラー（`_alertEnter()` の移植）
+
+押した要素の矩形を `onGloballyPositioned` で記録し、`MosaicMotion.dialogGeometry()`（Web の
+`_dialogGeometry()` と同じ式：長辺スケール `clamp(max(rw,rh)/max(dw,dh), .05, 1)`、中心移動、
+`scale` 後の角丸 `radius/scale`、左右上下のクロップ）で、ダイアログを押した要素の位置・大きさから
+420ms・`cubic-bezier(0.65, 0.29, 0.01, 1)` で開く。タイトル・本文・アクションは同じ時間で
+`blur(6px)` → 0、暗幕（36%）は 0 → 1。**押した側の文字**も同時に `opacity .1 / blur(5px)` へ消え、
+閉じるとき（OK・外側タップ）は `cubic-bezier(1, 0, .52, .94)` で逆再生してから元に戻る。
+トリガーの文字は `LocalAlertLabelBlur`（ノード＋進行度のラムダ）で各コントロールが自分の層として読むので、
+毎フレームの画面全体の再コンポーズは起きない。押した要素が無い（コードからの `UI.alert`）ときは
+Web と同じ控えめなスライドイン。
+
+### `caret="smooth"`（光学カーソル）
+
+ネイティブのカーソルを透明にし、`TextLayoutResult.getCursorRect()` の位置へ 2dp・Primary のバーを
+90ms（`cubic-bezier(0.2, 0, 0, 1)`）で滑らせ、高さは 120ms で追従する。入力中は点灯したまま
+（最後の入力から 700ms）、その後 1.1s・`steps(1)` 相当（49% 点灯）で点滅。選択範囲があるとき・
+IME 変換中はネイティブのカーソルに戻す（変換候補ウィンドウがネイティブ位置に紐づくため）。
+
+### `list sortable`（並び替え）
+
+`sortable="true"` の行は `value`（無ければラベルのテキスト）をキーにし、**長押しでつかんで**
+上下に動かす（ブラウザの pointer ドラッグはタッチのスクロールと競合するため）。行はドラッグ中
+`--mb-shadow-3` 相当の浮きと `surfaceContainerHigh` の塗りになり、隣の行の中点を越えると入れ替わる。
+離すと `Runtime.handleChange(list, "a,b,c")` → `bind` 更新と `on-change`（Web と同じ契約）。
+bound 値が全行を 1 回ずつ挙げていれば `orderedListItems()` がその順で描く（`_applyListOrder()` 相当）。
+ドロップ直後のタップは行の遷移に化けない。
+
 ### 既知の制約（Android）
 
-- `UI.alert` は「押した文字がブラーで消え、新内容がブラーから現れる」演出までは行わず、暗幕＋スケール／フェード。
-- `caret="smooth"`（光学カーソル）と `list sortable`（ドラッグ並び替え）は未移植。`Notify.requestPermission` は Activity の権限ダイアログを代行せず、現在の許可状態を返す。
+- ぼかしは API 31+（`Modifier.blur` の制約）。それ以前は同じ時間のフェードのみ。
+- 影は 2 層 drop-shadow を 1 層のプラットフォーム影で近似（高さ＝CSS のぼけ幅、濃さ＝CSS の alpha）。
+- `list sortable` の `Alt+↑↓` キーボード並び替えは未移植（タッチ前提）。
+- Android の戻るキーはアラートを閉じずに画面を戻す（ホスト Activity の `BackHandler` 経由）。
+- `Notify.requestPermission` は Activity の権限ダイアログを代行せず現在の許可状態を返す。
 - `Download` は API 29+ で MediaStore、それ以前はアプリ専用外部領域。`image` は asset 相対パスのみ。
-- 実機・エミュレータでの目視確認はこの環境では行っていない（APK のビルドと JVM テストまで）。
+- 実機・エミュレータでの目視確認はこの環境では行っていない（APK のビルド・JVM テスト・
+  **Robolectric による描画キャプチャ** `DesignScreenshotTest` まで）。

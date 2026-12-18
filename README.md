@@ -619,14 +619,16 @@ Wren から実行中の UI ツリー（＝実 DOM）を追加・削除・変更�
 `android/` に **Kotlin + Jetpack Compose** のホスト実装があります。UI 言語・検証規則・状態・イベント・
 i18n・Storage・HTTP・DOM API は Web 版と同じ仕様です。**描画は Material 3 の既定見た目ではなく、Web 版の
 `style.css` / `theme.js` / `motion.js` を Compose で再現**しています（同じ配色、同じスクワークル角丸、
-Material 2 風の入力欄とプルダウン、スネークスピナー、トースト／エラートースト、Web 互換の画面遷移）。
+Material 2 風の入力欄とプルダウン、スネークスピナー、トースト／エラートースト、Web 互換の画面遷移、
+`UI.alert` の押した要素からの拡大とブラー、`caret="smooth"` の光学カーソル、`list sortable` の並び替え）。
+寸法は `web/style.css` から実測し、`DesignParityTest` が CSS を読んで一致を検証します。
 画面遷移は押した要素の矩形を実測し、`clip-path` 相当のクロップを解きながら拡大します（戻りは逆再生）。
 Wren VM は Web と同じ公式実装の wasm を、JVM/Android で動く WebAssembly ランタイム
 [Chicory](https://github.com/dylibso/chicory) で実行します（C の再ビルドも JNI も不要）。
 
 ```sh
 cd android
-./gradlew testDebugUnitTest      # JVM 単体テスト（76 件）
+./gradlew testDebugUnitTest      # JVM 単体テスト（100 件）
 ./gradlew :app:assembleDebug     # app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -680,7 +682,7 @@ class App {
 
 ```sh
 node --test tests/*.test.mjs      # Web: 単体テスト（194 件）
-cd android && ./gradlew testDebugUnitTest   # Android: JVM 単体テスト（76 件）
+cd android && ./gradlew testDebugUnitTest   # Android: JVM 単体テスト（100 件）
 cd android && ./gradlew :app:assembleDebug  # Android: デバッグ APK
 python3 tests/e2e/browser_check.py  # ブラウザ E2E（要 Playwright + Chromium、任意）
 ```

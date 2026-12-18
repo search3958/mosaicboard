@@ -151,4 +151,50 @@ class MosaicMotionTest {
         assertEquals(0.94f, MosaicMotion.BACK_SCALE, 0f)
         assertEquals(0.28f, MosaicMotion.SCRIM_ALPHA, 0f)
     }
+
+    // --- smooth alert ----------------------------------------------------------------
+
+    @Test
+    fun growsAnAlertOutOfThePressedControl() {
+        // A 140x48 button centred at (200, 500); the dialog is 380x220 centred at (200, 400).
+        val trigger = Rect(left = 130f, top = 476f, right = 270f, bottom = 524f)
+        val dialog = Rect(left = 10f, top = 290f, right = 390f, bottom = 510f)
+        val geometry = MosaicMotion.dialogGeometry(trigger, dialog, radius = 24f)
+
+        // Uniform scale on the long side of the trigger against the dialog's long side.
+        assertClose(140f / 380f, geometry.scale)
+        // The dialog's centre lands on the button's centre (the button sits 100px lower).
+        assertClose(0f, geometry.dx)
+        assertClose(100f, geometry.dy)
+        // The crop keeps only the scaled dialog visible around that centre: the
+        // button's width is exactly the dialog's, so nothing is cropped sideways,
+        // while the dialog is far taller than the button and is cropped top/bottom.
+        assertClose(0f, geometry.insets.left)
+        assertClose(0f, geometry.insets.right)
+        assertClose(110f - 48f / (2f * geometry.scale), geometry.insets.top)
+        assertClose(geometry.insets.top, geometry.insets.bottom)
+        // The radius is taken into the scaled space, so the corner looks the same.
+        assertClose(24f / geometry.scale, geometry.radius)
+    }
+
+    @Test
+    fun clampsAnAlertThatIsLargerThanItsTrigger() {
+        // A trigger bigger than the dialog (a full-width row): the scale stays at 1
+        // and the dialog only moves, never stretches past its own box.
+        val trigger = Rect(0f, 0f, 600f, 600f)
+        val dialog = Rect(100f, 200f, 300f, 300f)
+        val geometry = MosaicMotion.dialogGeometry(trigger, dialog, radius = 16f)
+        assertClose(1f, geometry.scale)
+        assertClose(300f - 200f, geometry.dx)
+        assertClose(300f - 250f, geometry.dy)
+        assertClose(0f, geometry.insets.left)
+    }
+
+    @Test
+    fun neverProducesADegenerateAlertGeometry() {
+        val geometry = MosaicMotion.dialogGeometry(Rect(0f, 0f, 0f, 0f), Rect(0f, 0f, 0f, 0f), radius = 24f)
+        assertTrue(geometry.scale > 0f)
+        assertTrue(geometry.scale <= 1f)
+        assertTrue("a 1px box cannot give a finite inset", geometry.insets.left.isFinite())
+    }
 }

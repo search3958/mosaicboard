@@ -19,6 +19,25 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                it.maxHeapSize = "1200m"
+                // Robolectric keeps its android-all runtime jar under ~/.m2 and its
+                // scratch files under java.io.tmpdir. Both are pointed into the build
+                // directory so the tests do not depend on where $HOME points (on a
+                // small tmpfs the jar does not fit) and a clean checkout leaves nothing
+                // behind. The jar is downloaded on the first run.
+                val home = rootProject.layout.buildDirectory.dir("robolectric-home").get().asFile
+                val temp = rootProject.layout.buildDirectory.dir("test-tmp").get().asFile
+                home.mkdirs()
+                temp.mkdirs()
+                it.systemProperty("user.home", home.absolutePath)
+                it.systemProperty("java.io.tmpdir", temp.absolutePath)
+            }
+        }
+    }
     buildFeatures {
         compose = true
     }
@@ -32,13 +51,9 @@ android {
     sourceSets["test"].resources.srcDir(wrenResources)
 }
 
-// The Wren module is a build artifact, not a checked-in copy: stage it before
-// the java resources that package it are merged.
-tasks.matching {
-    it.name.startsWith("process") && it.name.endsWith("JavaRes") ||
-        it.name == "mergeDebugUnitTestResources" ||
-        it.name == "mergeDebugAndroidTestResources"
-}.configureEach { dependsOn(rootProject.tasks.named("stageWrenWasm")) }
+// The Wren module is a build artifact, not a checked-in copy. The root build script
+// stages it into `build/generated/wren` while the build is configured, before any
+// resource task runs, so the resources below can package it directly.
 
 dependencies {
     implementation(libs.androidx.core.ktx)
@@ -52,4 +67,6 @@ dependencies {
     implementation(libs.chicory.wasm)
 
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.activity.compose)
 }

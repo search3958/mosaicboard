@@ -194,6 +194,76 @@ object Components {
  * Identity of each row of a sortable <list>, in document order.
  * A row's own `value` attribute is its key; without one the trimmed label is.
  */
-fun listOrderKeys(listNode: UiElement): List<String> = listNode.childElements
-    .filter { it.tag == "list-item" }
-    .mapIndexed { index, item -> item.attrs["value"] ?: textContent(item).ifEmpty { "item-${index + 1}" } }
+fun listOrderKeys(listNode: UiElement): List<String> = listRows(listNode).mapIndexed { index, item ->
+    listRowKey(item, index)
+}
+
+/** The rows of a list, in document order. */
+fun listRows(listNode: UiElement): List<UiElement> = listNode.childElements.filter { it.tag == "list-item" }
+
+/** One row's key: its `value`, else its trimmed label (Web `_rowKey()`). */
+fun listRowKey(item: UiElement, index: Int): String =
+    item.attrs["value"] ?: textContent(item).ifEmpty { "item-${index + 1}" }
+
+/**
+ * The rows of a list in the order the list's value asks for — port of the Web
+ * renderer's `_applyListOrder()`: a bound value of comma-separated row keys puts
+ * the rows in that order (restored from Storage, written by `UI.set`…).
+ *
+ * The value is only applied when it names every row exactly once; anything else
+ * (unknown key, missing row, duplicated key) keeps the document order, so a stale
+ * value can never lose a row.
+ */
+fun orderedListItems(listNode: UiElement): List<UiElement> {
+    val rows = listRows(listNode)
+    val value = listNode.value as? String ?: return rows
+    val keys = value.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+    if (keys.isEmpty() || keys.size != rows.size) return rows
+    val byKey = LinkedHashMap<String, UiElement>()
+    rows.forEachIndexed { index, row -> byKey[listRowKey(row, index)] = row }
+    val ordered = ArrayList<UiElement>(rows.size)
+    for (key in keys) {
+        val row = byKey.remove(key) ?: return rows
+        ordered.add(row)
+    }
+    return if (byKey.isEmpty()) ordered else rows
+}
+
+/** The value of a sortable list whose rows are [items]: the row keys, comma separated. */
+fun listOrderValue(items: List<UiElement>): String = items.mapIndexed { index, item -> listRowKey(item, index) }.joinToString(",")
+
+/** Key order after moving the row at [from] to [to] (Web `insertBefore`). */
+fun movedKeys(keys: List<String>, from: Int, to: Int): List<String> {
+    if (from == to || from !in keys.indices || to !in keys.indices) return keys
+    val next = keys.toMutableList()
+    val key = next.removeAt(from)
+    next.add(to, key)
+    return next
+}
+
+/**
+ * Where a dragged row lands: start from row [index], walk the rows under the
+ * finger's travel [offset] (positive = down) and stop on the row whose middle the
+ * row has passed. Row heights come from the laid-out list, so rows may differ.
+ */
+fun dragTargetIndex(index: Int, offset: Float, heights: List<Float>): Int {
+    if (heights.isEmpty() || index !in heights.indices) return index
+    var target = index
+    var rest = offset
+    if (offset > 0f) {
+        while (target < heights.lastIndex) {
+            val step = (heights[target] + heights[target + 1]) / 2f
+            if (rest < step) break
+            rest -= step
+            target += 1
+        }
+    } else if (offset < 0f) {
+        while (target > 0) {
+            val step = (heights[target] + heights[target - 1]) / 2f
+            if (-rest < step) break
+            rest += step
+            target -= 1
+        }
+    }
+    return target
+}

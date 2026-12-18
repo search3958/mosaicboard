@@ -31,6 +31,16 @@ object MosaicMotion {
     const val DIALOG_SCRIM_ALPHA = 0.36f
     const val SHEET_SCRIM_ALPHA = 0.32f
 
+    /** The cursor of `caret="smooth"` glides over this long (`caret.js` / `.mb-caret`). */
+    const val CARET = 90
+
+    /** `caret.js` keeps the caret lit for this long after the last keystroke. */
+    const val CARET_BLINK_RESUME = 700L
+
+    /** `.mb-caret` blinks over 1.1s with `steps(1, end)`: lit for 49%, dark for 51%. */
+    const val CARET_BLINK_ON = 539L
+    const val CARET_BLINK_OFF = 561L
+
     val Standard: Easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
     val EmphasizedIn: Easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
     val EmphasizedOut: Easing = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
@@ -123,6 +133,37 @@ object MosaicMotion {
 
     /** Linear interpolation used to replay a geometry from 0 (origin) to 1 (full screen). */
     fun lerp(from: Float, to: Float, fraction: Float): Float = from + (to - from) * fraction
+
+    /**
+     * Geometry of a smooth alert (`_dialogGeometry()` in the Web renderer): the
+     * dialog starts at the pressed control's rectangle — uniform scale on the long
+     * side, centred on the control, cropped to it, with the control's corner radius
+     * scaled along — and grows to its own box.
+     */
+    fun dialogGeometry(origin: Rect, dialog: Rect, radius: Float): SmoothGeometry {
+        val dw = max(1f, dialog.width)
+        val dh = max(1f, dialog.height)
+        val rw = max(1f, origin.width)
+        val rh = max(1f, origin.height)
+        val scale = (max(rw, rh) / max(dw, dh)).coerceIn(0.05f, 1f)
+        val dx = (origin.left + rw / 2f) - (dialog.left + dw / 2f)
+        val dy = (origin.top + rh / 2f) - (dialog.top + dh / 2f)
+        val halfW = rw / (2f * scale)
+        val halfH = rh / (2f * scale)
+        val insets = CropInsets(
+            top = max(0f, dh / 2f - halfH),
+            right = max(0f, dw / 2f - halfW),
+            bottom = max(0f, dh / 2f - halfH),
+            left = max(0f, dw / 2f - halfW),
+        )
+        return SmoothGeometry(
+            scale = scale,
+            dx = dx,
+            dy = dy,
+            insets = insets,
+            radius = if (radius > 0f) radius / scale else 0f,
+        )
+    }
 }
 
 /** Insets in px from each edge of a rectangle. */

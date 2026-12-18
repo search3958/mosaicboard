@@ -245,6 +245,9 @@ class SmoothCornerShape(
 
     constructor(radius: Dp) : this(radius, radius, radius, radius)
 
+    /** The four requested radii, clockwise from the top start (read by the design tests). */
+    val radii: List<Dp> get() = listOf(topStart, topEnd, bottomEnd, bottomStart)
+
     override fun createOutline(
         size: Size,
         layoutDirection: LayoutDirection,

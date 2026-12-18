@@ -4,10 +4,12 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -40,16 +42,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
+
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.clipPath
+
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -80,6 +83,16 @@ class ComposeRenderer : UiRendererHost {
     var revision by mutableIntStateOf(0)
         private set
     var alertMessage by mutableStateOf<String?>(null)
+
+    /** Where the alert grows from: the pressed control's rectangle (Web `_pendingOrigin`). */
+    var alertOrigin by mutableStateOf<AlertOrigin?>(null)
+        private set
+
+    /** The control whose label the opening alert blurs away, and how far it has gone. */
+    var alertLabelNode by mutableStateOf<UiElement?>(null)
+        private set
+    var alertLabelProgress by mutableFloatStateOf(0f)
+
     var toastMessage by mutableStateOf<String?>(null)
     var toastActionLabel by mutableStateOf<String?>(null)
     var errorMessage by mutableStateOf<String?>(null)
@@ -172,7 +185,25 @@ class ComposeRenderer : UiRendererHost {
     }
 
     override fun showAlert(message: String) {
+        // The rectangle (and mode) belong to the press that asked for the alert.
+        val trigger = runtime?.consumeDispatchElement()
+        val rect = trigger?.let { bounds[it] }
+        alertLabelNode = trigger
+        alertLabelProgress = 0f
+        alertOrigin = if (rect != null && trigger?.transition != "instant") {
+            AlertOrigin(rect, originRadius(trigger, rect))
+        } else {
+            null
+        }
         alertMessage = message
+    }
+
+    /** OK, a tap on the scrim, or a new screen: the alert and its label hand-back end. */
+    fun dismissAlert() {
+        alertMessage = null
+        alertOrigin = null
+        alertLabelNode = null
+        alertLabelProgress = 0f
     }
 
     override fun showToast(message: String, actionLabel: String?, onAction: (() -> Unit)?) {
@@ -243,14 +274,23 @@ fun MosaicHost(runtime: MosaicRuntime, renderer: ComposeRenderer, modifier: Modi
         renderer.bind(runtime)
     }
 
-    CompositionLocalProvider(LocalMosaicPalette provides palette) {
+    CompositionLocalProvider(
+        LocalMosaicPalette provides palette,
+        LocalAlertLabelBlur provides AlertLabelBlur(renderer.alertLabelNode) { renderer.alertLabelProgress },
+    ) {
         androidx.compose.material3.MaterialTheme(colorScheme = MosaicTheme.scheme(primary)) {
             Box(modifier.fillMaxSize().background(palette.background)) {
                 ScreenStack(runtime, renderer)
 
                 renderer.alertMessage?.let { message ->
                     Box(Modifier.fillMaxSize().zIndex(2f)) {
-                        MosaicDialog(message) { renderer.alertMessage = null }
+                        MosaicDialog(
+                            title = runtime.manifest?.name ?: "Notice",
+                            message = message,
+                            origin = renderer.alertOrigin,
+                            onProgress = { renderer.alertLabelProgress = it },
+                            onDismiss = { renderer.dismissAlert() },
+                        )
                     }
                 }
 
@@ -417,28 +457,7 @@ private fun Modifier.transformed(
     scale: Float,
     insets: CropInsets,
     radius: Float,
-): Modifier = this
-    .graphicsLayer {
-        translationX = dx
-        translationY = dy
-        scaleX = scale
-        scaleY = scale
-    }
-    .drawWithContent {
-        if (insets.top <= 0f && insets.left <= 0f && insets.right <= 0f && insets.bottom <= 0f && radius <= 0f) {
-            this@drawWithContent.drawContent()
-            return@drawWithContent
-        }
-        val width = (size.width - insets.left - insets.right).coerceAtLeast(0f)
-        val height = (size.height - insets.top - insets.bottom).coerceAtLeast(0f)
-        if (width <= 0f || height <= 0f) return@drawWithContent
-        val path = Path()
-        path.addPath(
-            Squircle.path(Size(width, height), Squircle.Corners.all(radius)),
-            Offset(insets.left, insets.top),
-        )
-        clipPath(path) { this@drawWithContent.drawContent() }
-    }
+): Modifier = mosaicClipTransform(dx, dy, scale, insets, radius)
 
 /** Swallows every pointer event: a leaving screen must not be pressed again. */
 private fun Modifier.blockInput(): Modifier = pointerInput(Unit) {
@@ -485,20 +504,39 @@ private fun WindowFrame(
         Column(
             modifier
                 .fillMaxWidth()
+                .mosaicShadow(MosaicElevation.LOW, MosaicShapes.card)
                 .clip(MosaicShapes.card)
                 .background(palette.surfaceContainerLow),
         ) {
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 18.dp, vertical = 8.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = MosaicDesign.EMBED_BAR_MIN.dp)
+                    .padding(
+                        horizontal = MosaicDesign.EMBED_BAR_PADDING_H.dp,
+                        vertical = MosaicDesign.EMBED_BAR_PADDING_V.dp,
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = palette.onSurface, maxLines = 1)
+                Text(
+                    title,
+                    fontSize = MosaicDesign.EMBED_TITLE_SIZE.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = tracking(MosaicDesign.TITLE_TRACKING),
+                    color = palette.onSurface,
+                    maxLines = 1,
+                )
             }
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = 18.dp, end = 18.dp, bottom = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(
+                        start = MosaicDesign.EMBED_CONTENT_PADDING.dp,
+                        end = MosaicDesign.EMBED_CONTENT_PADDING.dp,
+                        top = MosaicDesign.EMBED_CONTENT_PADDING_TOP.dp,
+                        bottom = MosaicDesign.EMBED_CONTENT_PADDING.dp,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(MosaicDesign.SCROLL_GAP.dp),
             ) {
                 for (child in root.childElements) {
                     if (child.tag !in LIFTED_TAGS) RenderNode(child, ctx, inScroll = true)
@@ -519,19 +557,32 @@ private fun WindowFrame(
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                 Row(
                     Modifier
-                        .widthIn(max = 920.dp)
+                        .widthIn(max = MosaicDesign.BAR_MEASURE.dp)
                         .fillMaxWidth()
-                        .heightIn(min = 64.dp)
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                        .heightIn(min = MosaicDesign.WINDOW_BAR_MIN.dp)
+                        .padding(
+                            horizontal = MosaicDesign.WINDOW_BAR_PADDING_H.dp,
+                            vertical = MosaicDesign.WINDOW_BAR_PADDING_V.dp,
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (showBack) {
+                        val backInteraction = remember { MutableInteractionSource() }
+                        var backFocused by remember { mutableStateOf(false) }
                         Box(
                             Modifier
-                                .size(44.dp)
+                                // `.mb-window-back { margin-left: -8px }`
+                                .offset(x = MosaicDesign.WINDOW_BACK_OFFSET.dp)
+                                .size(MosaicDesign.WINDOW_BACK.dp)
                                 .clip(MosaicShapes.pill)
-                                .mosaicClickable { runtime.requestBack() },
+                                .background(
+                                    pressedTone(backInteraction, Color.Transparent, palette.surfaceContainerHigh),
+                                    MosaicShapes.pill,
+                                )
+                                .onFocusChanged { backFocused = it.isFocused }
+                                .mosaicFocusRing(backFocused, MosaicShapes.pill, palette.primaryTint)
+                                .mosaicClickable(interaction = backInteraction) { runtime.requestBack() },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
@@ -543,8 +594,9 @@ private fun WindowFrame(
                     }
                     Text(
                         title,
-                        fontSize = 24.sp,
+                        fontSize = MosaicDesign.TITLE_SIZE.sp,
                         fontWeight = FontWeight.SemiBold,
+                        letterSpacing = tracking(MosaicDesign.TITLE_TRACKING),
                         color = palette.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -557,12 +609,17 @@ private fun WindowFrame(
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                     Column(
                         Modifier
-                            .widthIn(max = 880.dp)
+                            .widthIn(max = MosaicDesign.CONTENT_MEASURE.dp)
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
-                            .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 40.dp)
+                            .padding(
+                                start = MosaicDesign.WINDOW_CONTENT_PADDING_H.dp,
+                                end = MosaicDesign.WINDOW_CONTENT_PADDING_H.dp,
+                                top = MosaicDesign.WINDOW_CONTENT_PADDING_TOP.dp,
+                                bottom = MosaicDesign.WINDOW_CONTENT_PADDING_BOTTOM.dp,
+                            )
                             .graphicsLayer { alpha = contentAlpha },
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(MosaicDesign.COLUMN_GAP.dp),
                     ) {
                         for (child in root.childElements) {
                             if (child.tag !in LIFTED_TAGS) RenderNode(child, ctx, inScroll = true)
@@ -657,11 +714,11 @@ private fun RenderNodeBody(node: UiElement, ctx: RenderContext, inScroll: Boolea
             verticalArrangement = Arrangement.spacedBy(spacingOf(node, 16f)),
         ) { RenderChildren(node, ctx, inScroll) }
 
+        // `.mb-row { display: flex; flex-wrap: wrap; gap: 10px }`: a row wraps
+        // instead of scrolling sideways, so nothing is pushed out of reach.
         "row" -> FlowRow(
-            Modifier
-                .padding(paddingOf(node))
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(spacingOf(node, 10f)),
+            Modifier.padding(paddingOf(node)),
+            horizontalArrangement = Arrangement.spacedBy(spacingOf(node, MosaicDesign.ROW_GAP)),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) { RenderChildren(node, ctx) }
 
@@ -701,13 +758,14 @@ private fun RenderNodeBody(node: UiElement, ctx: RenderContext, inScroll: Boolea
 
         "space" -> Spacer(
             Modifier
-                .let { if (node.attrs.containsKey("height")) it.height(node.dpAttr("height")) else it.height(8.dp) }
-                .let { if (node.attrs.containsKey("width")) it.width(node.dpAttr("width")) else it },
+                // `.mb-space { min-width: 1px; min-height: 1px }`
+                .let { if (node.attrs.containsKey("height")) it.height(node.dpAttr("height")) else it.height(1.dp) }
+                .let { if (node.attrs.containsKey("width")) it.width(node.dpAttr("width")) else it.width(1.dp) },
         )
 
         "text" -> AnimatedValueText(
             text = labelOf(node, runtime),
-            style = TextStyle(fontSize = node.fontSize(15f).sp, color = palette.onSurface),
+            style = mosaicTextStyle(node.fontSize(MosaicDesign.BODY_SIZE), MosaicDesign.BODY_TRACKING),
             maxLines = Int.MAX_VALUE,
         )
 
@@ -772,35 +830,24 @@ private fun RenderNodeBody(node: UiElement, ctx: RenderContext, inScroll: Boolea
 
         "progress" -> MosaicProgress(node)
 
-        "list" -> MosaicList(node) {
-            val items = node.childElements.filter { it.tag == "list-item" }
-            items.forEachIndexed { index, item ->
-                if (index > 0) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(1.dp)
-                            .background(palette.outlineVariant),
-                    )
-                }
-                Box(Modifier.onGloballyPositioned { renderer.recordBounds(item, it.boundsInRoot()) }) {
-                    MosaicListItem(item, runtime) {
-                        Box(Modifier.weight(1f)) {
-                            AnimatedValueText(
-                                text = labelOf(item, runtime),
-                                style = TextStyle(fontSize = item.fontSize(16f).sp, color = palette.onSurface),
-                            )
-                        }
-                        if (item.childElements.isNotEmpty()) RenderChildren(item, ctx)
-                    }
-                }
+        "list" -> MosaicListBlock(
+            node = node,
+            runtime = runtime,
+            onBounds = { item, rect -> renderer.recordBounds(item, rect) },
+        ) { item ->
+            Box(Modifier.weight(1f)) {
+                AnimatedValueText(
+                    text = labelOf(item, runtime),
+                    style = mosaicTextStyle(item.fontSize(MosaicDesign.LIST_LABEL_SIZE), MosaicDesign.BODY_TRACKING),
+                )
             }
+            if (item.childElements.isNotEmpty()) RenderChildren(item, ctx)
         }
 
         "list-item" -> MosaicListItem(node, runtime, onNavigate = {}) {
             AnimatedValueText(
                 text = labelOf(node, runtime),
-                style = TextStyle(fontSize = node.fontSize(16f).sp, color = palette.onSurface),
+                style = mosaicTextStyle(node.fontSize(MosaicDesign.LIST_LABEL_SIZE), MosaicDesign.BODY_TRACKING),
             )
         }
 

@@ -32,7 +32,7 @@ android/
 │   │   ├── Theme.kt               # ブランドカラー #449966 から Web と同じ配合で配色を導出
 │   │   ├── Platform.kt            # プラットフォーム抽象・AppLauncher のポリシー（純粋関数）
 │   │   └── AndroidPlatform.kt     # PackageManager / HTTP / Clipboard / 通知 / 保存 / 画像
-│   └── src/test/kotlin/...        # JVM 単体テスト（76 件）
+│   └── src/test/kotlin/...        # JVM 単体テスト（100 件）
 └── app/                           # デモホスト（アプリ一覧 + 実行）
     └── src/main/
         ├── kotlin/dev/mosaicboard/app/MainActivity.kt
@@ -168,7 +168,7 @@ AppLauncher.packageName()   // 自分自身のパッケージ名
 
 ## テスト
 
-`./gradlew testDebugUnitTest` で 76 件。主な内容:
+`./gradlew testDebugUnitTest` で 100 件。主な内容:
 
 - `ParserTest` — 要素・属性・エンティティ・断片・エラー位置
 - `ValidatorTest` — 属性型、`radius` 禁止、親子規則、重複 id / value、slider/progress の相関、DOM 属性変更
@@ -187,15 +187,31 @@ AppLauncher.packageName()   // 自分自身のパッケージ名
   ローカル半径・可視矩形）、`cropInsets`、補間、数値の増減方向、時間とイージングの定数
 - `RendererTransitionTest` — 前進は押した要素の矩形から始まること、戻りは記憶した矩形への逆再生、
   `instant` はアニメなし、要素の `transition` がウィンドウより優先されること、履歴の深さ
+- `MosaicMotionTest` の追加分 — smooth アラートの幾何（長辺スケール・中心移動・クロップ・スケール後の角丸）、
+  トリガーより大きいダイアログのクランプ、退化入力
+- `SortableListTest` — 行キー（`value` → ラベル → 連番）、bound 値による並び替え（`_applyListOrder` 相当）、
+  行を失う/重複する値の無視、`movedKeys`、ドラッグの着地位置（行ごとの高さ・上下端のクランプ）
+- `DesignParityTest` — **`web/style.css` / `caret.js` をリポジトリから読んで**、`MosaicDesign` /
+  `MosaicShapes` / `MosaicMotion` の数値（本文とタイトルの文字サイズ・行間・字間、角丸スケール、
+  ウィンドウバー・カード・リスト行・メニュー・ボタン・チップ・入力欄・ダイアログ・トースト・シート・
+  サイドバー・スピナー・FAB の寸法、フォーカスリング、カーソルの移動時間と点滅周期・再開時間）が
+  CSS と一致することを検証
+- `DesignScreenshotTest` — **Robolectric 上で実際に描画**して PNG を書き出し（`reports/mosaicboard-android-design/`。
+  リポジトリ外では `android/runtime/build/screenshots/`）。エミュレータの無い環境でも見た目を確認できる
 
 ## 既知の制約
 
 - `minSdk 26`（Chicory の要件）。
 - `Notify.requestPermission` はホスト Activity の権限フローを代行しないため、現在の許可状態を返します。
 - `Download` は API 29+ で MediaStore の Downloads、それ以前はアプリ専用外部領域に保存します。
-- `UI.alert` は Web の「押した文字がブラーで消え、新内容がブラーから現れる」演出までは行わず、
-  暗幕＋スケール／フェードで表示します。
-- `caret="smooth"`（光学カーソル）と `list sortable`（ドラッグ並び替え）は未移植です。Web の hover 表現は
-  タッチに無いため、押下（scale / 色）だけを再現しています。
+- ぼかし（アラートの内容・トリガーの文字、トーストの出入り）は **Android 12（API 31）以上**でのみ描画されます。
+  それ以前は同じタイムラインのフェードだけになります（`Modifier.blur` の制約）。
+- 影は Web の 2 層 drop-shadow を 1 層のプラットフォーム影で近似しています（高さは CSS のぼけ幅に、
+  濃さは CSS の alpha に合わせています）。輪郭はスクワークルのままです。
+- `list sortable` は**長押しで行をつかむ**方式です（ブラウザの pointer ドラッグはタッチのスクロールと
+  ぶつかるため）。Web の `Alt+↑↓` キーボード並び替えは移植していません（物理キーボード前提のため）。
+- `UI.alert` は OK・外側タップで閉じます。Android の戻るキーはアラートではなく画面を戻します
+  （ホスト Activity が `runtime.back()` を呼ぶため）。
 - `image` の `src` はアプリ相対パス（asset）に対応。ネットワーク画像は未対応です。
-- 実機・エミュレータでの目視確認はこの環境では行っていません（APK のビルドと JVM テストまで）。
+- 実機・エミュレータでの目視確認はこの環境では行っていません（APK のビルド・JVM テスト・
+  Robolectric による描画キャプチャまで）。
