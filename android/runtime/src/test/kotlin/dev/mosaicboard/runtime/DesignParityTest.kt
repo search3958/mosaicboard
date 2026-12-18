@@ -22,6 +22,7 @@ class DesignParityTest {
 
     private val css: String by lazy { readRepoFile("web/style.css").readText() }
     private val caretJs: String by lazy { readRepoFile("renderer/web/caret.js").readText() }
+    private val rendererJs: String by lazy { readRepoFile("renderer/web/web-renderer.js").readText() }
 
     private fun readRepoFile(relative: String): File {
         var dir: File? = File(System.getProperty("user.dir")).absoluteFile
@@ -216,6 +217,74 @@ class DesignParityTest {
         assertClose(MosaicDesign.SHEET_TITLE_SIZE, px(".mb-sheet-title", "font-size"), "sheet title size")
         assertClose(MosaicDesign.SIDEBAR_MAX, px(".mb-sidebar-panel", "width"), "sidebar width")
         assertClose(MosaicDesign.SPINNER, px(".mb-progress-spinner", "width"), "spinner size")
+    }
+
+    @Test
+    fun controlsMatchTheStylesheet() {
+        assertClose(MosaicDesign.CHECKBOX_BOX, px(".mb-checkbox-box", "width"), "checkbox box")
+        assertClose(MosaicDesign.CHECKBOX_BOX, px(".mb-checkbox-box", "height"), "checkbox box height")
+        assertClose(MosaicDesign.CHECKBOX_BORDER, px(".mb-checkbox-box", "border"), "checkbox border")
+        assertClose(MosaicDesign.CHECKBOX_MARK, px(".mb-checkbox-mark", "width"), "checkbox mark")
+        assertClose(MosaicDesign.SWITCH_WIDTH, px(".mb-switch-track", "width"), "switch track width")
+        assertClose(MosaicDesign.SWITCH_HEIGHT, px(".mb-switch-track", "height"), "switch track height")
+        assertClose(MosaicDesign.SWITCH_PADDING, pxAt(".mb-switch-track", "padding", 0), "switch track padding")
+        val shift = Regex("translateX\\((-?\\d+(?:\\.\\d+)?)px\\)").find(prop(".mb-switch-on .mb-switch-handle", "transform"))
+            ?.groupValues?.get(1)?.toFloat() ?: throw AssertionError("switch handle no longer translates on")
+        assertClose(MosaicDesign.SWITCH_SHIFT, shift, "switch thumb shift")
+        // `.mb-checkbox, .mb-switch, .mb-radio { gap: 12px; min-height: 40px }` is one
+        // shared rule for all three controls.
+        val controlRule = Regex("(?s)\\.mb-checkbox,\\s*\\.mb-switch,\\s*\\.mb-radio\\s*\\{([^}]*)}").find(css)
+            ?.groupValues?.get(1) ?: throw AssertionError("the shared checkbox/switch/radio rule is gone")
+        assertTrue("control gap changed: $controlRule", controlRule.contains("gap: 12px"))
+        assertTrue("control min-height changed: $controlRule", controlRule.contains("min-height: 40px"))
+        assertClose(MosaicDesign.CONTROL_GAP, 12f, "control gap")
+        assertClose(MosaicDesign.CONTROL_MIN, 40f, "control min height")
+        assertClose(MosaicDesign.RADIO_DOT, px(".mb-radio-dot", "width"), "radio dot")
+        // `.mb-list-item .mb-symbol` is 1em of the row, which inherits the body 15px.
+        assertClose(MosaicDesign.LIST_ICON, MosaicDesign.BODY_SIZE, "list icon size (1em of the row)")
+        assertClose(MosaicDesign.DRAG_HANDLE, px(".mb-drag-handle", "font-size"), "drag handle size")
+        assertClose(MosaicDesign.DRAG_HANDLE_OFFSET, px(".mb-drag-handle", "margin-right"), "drag handle offset")
+        assertClose(MosaicDesign.NAV_ICON, px(".mb-bottom-nav-icon", "width"), "nav icon size")
+        assertClose(MosaicDesign.NAV_ICON_TOP, px(".mb-bottom-nav-icon", "margin-top"), "nav icon top")
+        assertClose(MosaicDesign.NAV_INDICATOR_TOP, px(".mb-bottom-nav-indicator", "top"), "nav indicator top")
+        assertClose(MosaicDesign.NAV_ITEM_GAP, px(".mb-bottom-nav-item", "gap"), "nav item gap")
+        assertClose(MosaicDesign.NAV_ITEM_PADDING_TOP, pxAt(".mb-bottom-nav-item", "padding", 0), "nav item padding top")
+        assertClose(MosaicDesign.NAV_GAP, px(".mb-bottom-nav", "gap"), "nav gap")
+        assertClose(MosaicDesign.FAB_RIGHT, pxAt(".mb-fab-layer", "right", 0), "fab layer right")
+        assertClose(MosaicDesign.FAB_BOTTOM, pxAt(".mb-fab-layer", "bottom", 0), "fab layer bottom")
+        assertClose(MosaicDesign.TOOLBAR_BUTTON_MIN, px(".mb-toolbar .mb-button-text", "min-height"), "toolbar button height")
+        assertClose(MosaicDesign.TOOLBAR_BUTTON_PADDING_H, pxAt(".mb-toolbar .mb-button-text", "padding", 1), "toolbar button padding")
+        assertClose(MosaicDesign.TOOLBAR_TITLE_OFFSET, px(".mb-toolbar-title", "margin-left"), "toolbar title margin")
+        // `.mb-dialog-button:focus-visible { outline: 3px …; outline-offset: 2px }`
+        assertClose(MosaicDesign.DIALOG_FOCUS_OFFSET, px(".mb-dialog-button:focus-visible", "outline-offset"), "dialog button focus offset")
+    }
+
+    @Test
+    fun glyphIconsMatchTheWebRenderer() {
+        val keys = mapOf(
+            MosaicGlyph.BACK to "back",
+            MosaicGlyph.CHEVRON_DOWN to "chevronDown",
+            MosaicGlyph.CHEVRON_RIGHT to "chevronRight",
+            MosaicGlyph.PLUS to "plus",
+            MosaicGlyph.CHECK to "check",
+        )
+        for ((glyph, key) in keys) {
+            assertTrue("${glyph.name} drifted from ICON.$key in web-renderer.js", rendererJs.contains("$key: '${glyph.path}'"))
+        }
+        // `.mb-checkbox-mark path { stroke-width: 2.6 }` (set in _createCheckbox)
+        assertTrue("the checkbox mark stroke left web-renderer.js", rendererJs.contains("stroke-width', '2.6'"))
+    }
+
+    @Test
+    fun iconArtCoversEveryBundledSymbol() {
+        val iconsCss = readRepoFile("web/icons.css").readText()
+        val names = Regex("--icon-([a-z0-9_-]+): url").findAll(iconsCss).map { it.groupValues[1] }.toList()
+        assertTrue("web/icons.css no longer lists icons", names.size >= 90)
+        for (name in names) {
+            assertTrue("no Android artwork for 0f8 symbol '$name' — run tools/sync-icons-android.py", MosaicIconArt.containsKey(name))
+        }
+        val add = MosaicIconArt.getValue("add")
+        assertTrue("the 0f8 'add' artwork changed; re-run tools/sync-icons-android.py", add.size == 2 && add.all { it.kind == IconOp.Kind.STROKE && it.roundCap })
     }
 
     // --- radius scale ---------------------------------------------------------------

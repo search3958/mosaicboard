@@ -24,9 +24,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -520,10 +517,12 @@ private fun WindowFrame(
             ) {
                 Text(
                     title,
-                    fontSize = MosaicDesign.EMBED_TITLE_SIZE.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = tracking(MosaicDesign.TITLE_TRACKING),
-                    color = palette.onSurface,
+                    style = mosaicTextStyle(
+                        MosaicDesign.EMBED_TITLE_SIZE,
+                        MosaicDesign.TITLE_TRACKING,
+                        weight = FontWeight.Bold,
+                        color = palette.onSurface,
+                    ),
                     maxLines = 1,
                 )
             }
@@ -585,22 +584,21 @@ private fun WindowFrame(
                                 .mosaicClickable(interaction = backInteraction) { runtime.requestBack() },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                                tint = palette.onSurface,
-                            )
+                            // `.mb-window-back` holds the renderer's 20px back chevron
+                            // (`ICON.back`, a 24-unit line icon), not a Material arrow.
+                            MosaicGlyphIcon(MosaicGlyph.BACK, 20.dp, palette.onSurface)
                         }
                     }
                     Text(
                         title,
-                        fontSize = MosaicDesign.TITLE_SIZE.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = tracking(MosaicDesign.TITLE_TRACKING),
-                        color = palette.onSurface,
+                        style = mosaicTextStyle(
+                            MosaicDesign.TITLE_SIZE,
+                            MosaicDesign.TITLE_TRACKING,
+                            weight = FontWeight.Bold,
+                            color = palette.onSurface,
+                        ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = if (showBack) 0.dp else 8.dp),
                     )
                 }
             }
@@ -626,26 +624,28 @@ private fun WindowFrame(
                         }
                     }
                 }
-
-                if (fabs.isNotEmpty()) {
-                    Column(
-                        Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 20.dp, bottom = 24.dp),
-                        horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        fabs.forEach { fab ->
-                            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                fab.childElements.filter { it.tag == "fab-action" }.forEach { MosaicFabAction(it, runtime) }
-                                MosaicFab(fab, runtime, labelOf(fab, runtime))
-                            }
-                        }
-                    }
-                }
             }
 
             bottomNavs.forEach { MosaicBottomNav(it, runtime) }
+        }
+
+        // `.mb-fab-layer { right: 20px; bottom: 24px }` is fixed to the window, over
+        // the bottom navigation bar (z-index 25), not to the scrolling content.
+        if (fabs.isNotEmpty()) {
+            Column(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = MosaicDesign.FAB_RIGHT.dp, bottom = MosaicDesign.FAB_BOTTOM.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                fabs.forEach { fab ->
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        fab.childElements.filter { it.tag == "fab-action" }.forEach { MosaicFabAction(it, runtime) }
+                        MosaicFab(fab, runtime, labelOf(fab, runtime))
+                    }
+                }
+            }
         }
 
         sidebars.forEach { node ->
@@ -677,6 +677,16 @@ private val LIFTED_NODES = setOf(
 
 /** Contexts where a node occupies a block of the page, so hiding it can collapse its height. */
 private val BLOCK_PARENTS = setOf("window", "column", "scroll", "card", "frame", "grid", "embed")
+
+/**
+ * Containers whose children are stretched to the full column width by the browser's
+ * `align-items: stretch` (flex column): a `<button>`, `<chip>` or `<select>` that is a
+ * direct child of a card, sheet, sidebar, scroll or accordion body fills the row.
+ * `.mb-column` is the exception — its buttons and chips are `align-self: flex-start`.
+ */
+private val STRETCHING_PARENTS = setOf("card", "scroll", "bottom-sheet", "sidebar", "accordion-item")
+
+private fun stretchesInColumn(node: UiElement): Boolean = node.parent?.tag in STRETCHING_PARENTS
 
 /**
  * One node of the tree. A node in block context is wrapped in [Collapsible], which is
@@ -719,7 +729,8 @@ private fun RenderNodeBody(node: UiElement, ctx: RenderContext, inScroll: Boolea
         "row" -> FlowRow(
             Modifier.padding(paddingOf(node)),
             horizontalArrangement = Arrangement.spacedBy(spacingOf(node, MosaicDesign.ROW_GAP)),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            // `gap: 10px` is both the row and the column gap of a wrapping flex row.
+            verticalArrangement = Arrangement.spacedBy(spacingOf(node, MosaicDesign.ROW_GAP)),
         ) { RenderChildren(node, ctx) }
 
         "scroll" -> Column(
@@ -765,7 +776,11 @@ private fun RenderNodeBody(node: UiElement, ctx: RenderContext, inScroll: Boolea
 
         "text" -> AnimatedValueText(
             text = labelOf(node, runtime),
-            style = mosaicTextStyle(node.fontSize(MosaicDesign.BODY_SIZE), MosaicDesign.BODY_TRACKING),
+            style = mosaicTextStyle(
+                node.fontSize(MosaicDesign.BODY_SIZE),
+                MosaicDesign.BODY_TRACKING,
+                color = palette.onSurface,
+            ),
             maxLines = Int.MAX_VALUE,
         )
 
@@ -800,17 +815,23 @@ private fun RenderNodeBody(node: UiElement, ctx: RenderContext, inScroll: Boolea
         }
 
         "button" -> Box(Modifier.onGloballyPositioned { renderer.recordBounds(node, it.boundsInRoot()) }) {
-            MosaicButton(node, runtime, onNavigate = {}, text = labelOf(node, runtime))
+            MosaicButton(
+                node,
+                runtime,
+                onNavigate = {},
+                text = labelOf(node, runtime),
+                fill = stretchesInColumn(node),
+            )
         }
 
         "button-group" -> FlowRow(
             horizontalArrangement = Arrangement.spacedBy(spacingOf(node, 8f)),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(spacingOf(node, 8f)),
             modifier = Modifier.padding(paddingOf(node)),
         ) { RenderChildren(node, ctx) }
 
         "chip" -> Box(Modifier.onGloballyPositioned { renderer.recordBounds(node, it.boundsInRoot()) }) {
-            MosaicChip(node, runtime, labelOf(node, runtime))
+            MosaicChip(node, runtime, labelOf(node, runtime), fill = stretchesInColumn(node))
         }
 
         "input" -> MosaicField(node, runtime, singleLine = true)
@@ -825,7 +846,7 @@ private fun RenderNodeBody(node: UiElement, ctx: RenderContext, inScroll: Boolea
 
         "slider" -> MosaicSlider(node, runtime)
 
-        "select" -> MosaicSelect(node, runtime)
+        "select" -> MosaicSelect(node, runtime, fill = stretchesInColumn(node))
         "option" -> Unit
 
         "progress" -> MosaicProgress(node)
@@ -838,7 +859,11 @@ private fun RenderNodeBody(node: UiElement, ctx: RenderContext, inScroll: Boolea
             Box(Modifier.weight(1f)) {
                 AnimatedValueText(
                     text = labelOf(item, runtime),
-                    style = mosaicTextStyle(item.fontSize(MosaicDesign.LIST_LABEL_SIZE), MosaicDesign.BODY_TRACKING),
+                    style = mosaicTextStyle(
+                        item.fontSize(MosaicDesign.LIST_LABEL_SIZE),
+                        MosaicDesign.BODY_TRACKING,
+                        color = palette.onSurface,
+                    ),
                 )
             }
             if (item.childElements.isNotEmpty()) RenderChildren(item, ctx)
@@ -847,11 +872,32 @@ private fun RenderNodeBody(node: UiElement, ctx: RenderContext, inScroll: Boolea
         "list-item" -> MosaicListItem(node, runtime, onNavigate = {}) {
             AnimatedValueText(
                 text = labelOf(node, runtime),
-                style = mosaicTextStyle(node.fontSize(MosaicDesign.LIST_LABEL_SIZE), MosaicDesign.BODY_TRACKING),
+                style = mosaicTextStyle(
+                    node.fontSize(MosaicDesign.LIST_LABEL_SIZE),
+                    MosaicDesign.BODY_TRACKING,
+                    color = palette.onSurface,
+                ),
             )
         }
 
-        "accordion" -> MosaicAccordion(node) { RenderChildren(node, ctx) }
+        "accordion" -> MosaicAccordion(node) {
+            var first = true
+            for (child in node.childElements) {
+                // `.mb-accordion-item + .mb-accordion-item { border-top: 1px solid … }`
+                if (child.tag == "accordion-item") {
+                    if (!first) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(palette.outlineVariant),
+                        )
+                    }
+                    first = false
+                }
+                RenderNode(child, ctx, inScroll)
+            }
+        }
 
         "accordion-item" -> MosaicAccordionItem(node, runtime) { RenderChildren(node, ctx) }
 
@@ -870,12 +916,10 @@ private fun RenderNodeBody(node: UiElement, ctx: RenderContext, inScroll: Boolea
         "sidebar" -> Unit
         "bottom-sheet" -> Unit
 
-        "icon" -> Icon(
-            mosaicIcon(node.attrs["name"]),
-            contentDescription = node.attrs["name"],
-            tint = palette.onSurfaceVariant,
-            modifier = Modifier.size(node.dpAttr("size", 24f)),
-        )
+        "icon" -> Box(Modifier.padding(end = 2.dp)) {
+            // `.mb-symbol-standalone { font-size: 24px; width: 24px; height: 24px; margin-right: 2px }`
+            MosaicSymbol(node.attrs["name"], 24.dp, palette.onSurface)
+        }
 
         "embed" -> Column(verticalArrangement = Arrangement.spacedBy(spacingOf(node))) {
             for (child in node.childElements) {

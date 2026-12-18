@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,42 +40,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.Send
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.BatteryAlert
-import androidx.compose.material.icons.filled.BatteryFull
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.DragHandle
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Flag
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Upload
-import androidx.compose.material.icons.outlined.Circle
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -100,9 +68,10 @@ import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.Layout
@@ -149,41 +118,8 @@ internal fun paddingOf(node: UiElement, default: Float = 0f): Dp =
 internal fun spacingOf(node: UiElement, default: Float = 0f): Dp =
     node.attrs["spacing"]?.toFloatOrNull()?.dp ?: default.dp
 
-/** Icon names of the UI language mapped onto Material Icons (the Web set is 0f8's). */
-internal fun mosaicIcon(name: String?): ImageVector = when (name) {
-    "add", "max" -> Icons.Filled.Add
-    "remove", "min" -> Icons.Filled.Remove
-    "back" -> Icons.AutoMirrored.Filled.ArrowBack
-    "search" -> Icons.Filled.Search
-    "settings" -> Icons.Filled.Settings
-    "star", "favorite" -> Icons.Filled.Star
-    "favorite_border" -> Icons.Filled.Favorite
-    "send" -> Icons.AutoMirrored.Outlined.Send
-    "folder" -> Icons.Filled.Folder
-    "person" -> Icons.Filled.Person
-    "battery_3", "battery_4", "battery_5" -> Icons.Filled.BatteryFull
-    "battery_alert" -> Icons.Filled.BatteryAlert
-    "delete", "delete_forever" -> Icons.Filled.Delete
-    "download" -> Icons.Filled.Download
-    "upload" -> Icons.Filled.Upload
-    "done" -> Icons.Filled.Check
-    "close" -> Icons.Filled.Close
-    "menu" -> Icons.Filled.Menu
-    "more", "dropdown" -> Icons.Filled.ArrowDropDown
-    "down" -> Icons.Filled.KeyboardArrowDown
-    "up" -> Icons.Filled.KeyboardArrowUp
-    "home", "home_classic" -> Icons.Filled.Home
-    "info" -> Icons.Filled.Info
-    "lock" -> Icons.Filled.Lock
-    "refresh" -> Icons.Filled.Refresh
-    "play" -> Icons.Filled.PlayArrow
-    "copy" -> Icons.Filled.ContentCopy
-    "paste" -> Icons.Filled.ContentPaste
-    "flag" -> Icons.Filled.Flag
-    "build" -> Icons.Filled.Build
-    "drag" -> Icons.Filled.DragHandle
-    else -> Icons.Outlined.Circle
-}
+/** Names are drawn with the same 0f8 artwork the Web renderer bundles (`web/icons.css`). */
+internal fun mosaicIconName(name: String?): String? = name?.takeIf { MosaicIconArt.containsKey(it) }
 
 // --- modifiers -------------------------------------------------------------------------
 
@@ -380,43 +316,52 @@ internal val LocalAlertLabelBlur = compositionLocalOf { AlertLabelBlur(null, { 0
 
 /** The icon + label of a control, with the alert's blur-away applied when it is the trigger. */
 @Composable
-internal fun LabelGroup(effect: AlertLabelBlur, node: UiElement, content: @Composable RowScope.() -> Unit) {
+internal fun LabelGroup(
+    effect: AlertLabelBlur,
+    node: UiElement,
+    gap: Dp = 8.dp,
+    content: @Composable RowScope.() -> Unit,
+) {
     val flare = if (effect.node === node) effect.progress() else 0f
     Row(
         Modifier
             .graphicsLayer { alpha = 1f - 0.9f * flare }
             .mosaicBlur((5f * flare).dp, enabled = flare > 0.01f),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
         content = content,
     )
 }
 
+/** True while a button sits inside a toolbar (the Web rule `.mb-toolbar .mb-button-text`). */
+internal val LocalInToolbar = compositionLocalOf { false }
 @Composable
 internal fun MosaicButton(
     node: UiElement,
     runtime: MosaicRuntime,
     onNavigate: () -> Unit,
     text: String,
+    fill: Boolean = false,
 ) {
     val palette = LocalMosaicPalette.current
     val variant = node.attrs["variant"] ?: "filled"
     val size = node.attrs["size"] ?: "m"
+    val inToolbar = LocalInToolbar.current
     // `.mb-button.mb-size-*`: xs 32/12 · s 40/16 · m 48/24 · l 56/28 · xl 64/32
-    val minHeight = when (size) {
+    var minHeight = when (size) {
         "xs" -> 32f
         "s" -> 40f
         "l" -> 56f
         "xl" -> 64f
         else -> 48f
-    }.dp
-    val horizontal = when (size) {
+    }
+    var horizontal = when (size) {
         "xs" -> 12f
         "s" -> 16f
         "l" -> 28f
         "xl" -> 32f
-        else -> 24f
-    }.dp
+        else -> MosaicDesign.BUTTON_PADDING_H
+    }
     val fontSize = when (size) {
         "xs" -> 12f
         "s" -> 13f
@@ -424,12 +369,17 @@ internal fun MosaicButton(
         "xl" -> 18f
         else -> MosaicDesign.BUTTON_SIZE
     }
+    // `.mb-toolbar .mb-button-text { min-height: 40px; padding: 0 12px }` wins over the ladder.
+    if (inToolbar && variant == "text") {
+        minHeight = MosaicDesign.TOOLBAR_BUTTON_MIN
+        horizontal = MosaicDesign.TOOLBAR_BUTTON_PADDING_H
+    }
     val iconOnly = text.isEmpty() && node.attrs["icon"] != null
     val interaction = remember { MutableInteractionSource() }
     var focused by remember { mutableStateOf(false) }
 
-    // Rest tone of the variant, and the tone its `:hover` rule fills (`:active`
-    // darkens the filled button one more step); both from the stylesheet.
+    // Rest tone of the variant, and the tone its `:active` rule fills; both from the
+    // stylesheet. (A touch screen has no hover, so the rest tone is what shows.)
     val rest: Color = when {
         node.selected && variant == "filled" -> palette.primaryActive
         node.selected -> palette.primaryContainer
@@ -437,14 +387,6 @@ internal fun MosaicButton(
         variant == "outlined" || variant == "text" -> Color.Transparent
         variant == "elevated" -> palette.surface
         else -> palette.primary
-    }
-    val hovered: Color = when {
-        node.selected && variant == "filled" -> palette.primaryActive
-        node.selected -> palette.primaryContainer
-        variant == "tonal" -> palette.primaryTint
-        variant == "outlined" || variant == "text" -> palette.surfaceContainerHigh
-        variant == "elevated" -> palette.surfaceContainerLow
-        else -> palette.primaryHover
     }
     val active: Color = when {
         node.selected && variant == "filled" -> palette.primaryActive
@@ -455,11 +397,7 @@ internal fun MosaicButton(
         else -> palette.primaryActive
     }
     val isPressed by interaction.collectIsPressedAsState()
-    val background = when {
-        isPressed -> active
-        variant == "filled" || variant == "tonal" -> hovered
-        else -> rest
-    }
+    val background = if (isPressed) active else rest
     val contentColor: Color = when {
         node.selected && variant == "filled" -> palette.onPrimary
         node.selected -> palette.onPrimaryContainer
@@ -480,10 +418,11 @@ internal fun MosaicButton(
                 },
             )
             .then(if (variant == "outlined") Modifier.border(1.dp, palette.outline, shape) else Modifier)
+            .then(if (fill) Modifier.fillMaxWidth() else Modifier)
             .clip(shape)
             .background(background, shape)
-            .heightIn(min = minHeight)
-            .then(if (iconOnly) Modifier.width(minHeight) else Modifier)
+            .heightIn(min = minHeight.dp)
+            .then(if (iconOnly) Modifier.width(minHeight.dp) else Modifier)
             .pressScale(interaction)
             .onFocusChanged { focused = it.isFocused }
             .mosaicFocusRing(focused, shape, palette.primaryTint)
@@ -491,44 +430,43 @@ internal fun MosaicButton(
                 onNavigate()
                 runtime.requestDispatch(node, "click")
             }
-            .padding(horizontal = if (iconOnly) 0.dp else if (variant == "text") 16.dp else horizontal)
+            .padding(horizontal = if (iconOnly) 0.dp else horizontal.dp)
             .graphicsLayer { alpha = if (node.disabled) 0.38f else 1f },
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         LabelGroup(labelBlur, node) {
             node.attrs["icon"]?.let {
-                Icon(
-                    mosaicIcon(it),
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size((fontSize * 1.15f).dp),
+                MosaicSymbol(
+                    mosaicIconName(it),
+                    (fontSize * MosaicDesign.BUTTON_ICON_EM).dp,
+                    contentColor,
                 )
             }
             if (text.isNotEmpty()) {
                 Text(
                     text,
-                    fontSize = fontSize.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = tracking(if (fontSize >= MosaicDesign.BUTTON_SIZE) MosaicDesign.BUTTON_TRACKING else MosaicDesign.BODY_TRACKING),
-                    color = contentColor,
+                    style = mosaicTextStyle(
+                        fontSize,
+                        MosaicDesign.BUTTON_TRACKING,
+                        weight = FontWeight.Bold,
+                        color = contentColor,
+                    ),
                     maxLines = 1,
                 )
             }
             node.attrs["icon-end"]?.let {
-                Icon(
-                    mosaicIcon(it),
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size((fontSize * 1.15f).dp),
+                MosaicSymbol(
+                    mosaicIconName(it),
+                    (fontSize * MosaicDesign.BUTTON_ICON_EM).dp,
+                    contentColor,
                 )
             }
         }
     }
 }
-
 @Composable
-internal fun MosaicChip(node: UiElement, runtime: MosaicRuntime, text: String) {
+internal fun MosaicChip(node: UiElement, runtime: MosaicRuntime, text: String, fill: Boolean = false) {
     val palette = LocalMosaicPalette.current
     val shape = MosaicShapes.pill
     val interaction = remember { MutableInteractionSource() }
@@ -536,11 +474,13 @@ internal fun MosaicChip(node: UiElement, runtime: MosaicRuntime, text: String) {
     val rest = if (node.selected) palette.primaryContainer else palette.surface
     val hovered = if (node.selected) palette.primaryContainer else palette.surfaceContainerHigh
     val background = pressedTone(interaction, rest, hovered)
+    val contentColor = if (node.selected) palette.onPrimaryContainer else palette.onSurface
     val labelBlur = LocalAlertLabelBlur.current
     Row(
         Modifier
             .heightIn(min = MosaicDesign.CHIP_MIN.dp)
             .then(if (node.selected) Modifier else Modifier.border(1.dp, palette.outlineVariant, shape))
+            .then(if (fill) Modifier.fillMaxWidth() else Modifier)
             .clip(shape)
             .background(background, shape)
             .onFocusChanged { focused = it.isFocused }
@@ -549,29 +489,28 @@ internal fun MosaicChip(node: UiElement, runtime: MosaicRuntime, text: String) {
                 runtime.requestDispatch(node, "click")
             }
             .padding(horizontal = MosaicDesign.CHIP_PADDING_H.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         LabelGroup(labelBlur, node) {
             node.attrs["icon"]?.let {
-                Icon(
-                    mosaicIcon(it),
-                    contentDescription = null,
-                    tint = if (node.selected) palette.onPrimaryContainer else palette.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
+                // `.mb-chip .mb-symbol` inherits the 14px chip font: the icon is 1em,
+                // in the chip's own text colour (not the muted variant grey).
+                MosaicSymbol(mosaicIconName(it), MosaicDesign.CHIP_ICON.dp, contentColor)
             }
             Text(
                 text,
-                fontSize = node.fontSize(14f).sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = tracking(MosaicDesign.BODY_TRACKING),
-                color = if (node.selected) palette.onPrimaryContainer else palette.onSurface,
+                style = mosaicTextStyle(
+                    node.fontSize(14f),
+                    MosaicDesign.BODY_TRACKING,
+                    weight = FontWeight.Medium,
+                    color = contentColor,
+                ),
                 maxLines = 1,
             )
         }
     }
 }
-
 @Composable
 internal fun MosaicBadge(text: String, fontSize: Float) {
     val palette = LocalMosaicPalette.current
@@ -583,11 +522,13 @@ internal fun MosaicBadge(text: String, fontSize: Float) {
     ) {
         Text(
             text,
-            fontSize = fontSize.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = tracking(MosaicDesign.BADGE_TRACKING),
-            lineHeight = (fontSize * 1.4f).sp,
-            color = palette.onSecondaryContainer,
+            style = mosaicTextStyle(
+                fontSize,
+                MosaicDesign.BADGE_TRACKING,
+                1.4f,
+                FontWeight.Bold,
+                palette.onSecondaryContainer,
+            ),
             maxLines = 1,
         )
     }
@@ -612,7 +553,7 @@ internal fun MosaicField(node: UiElement, runtime: MosaicRuntime, singleLine: Bo
     Column(
         Modifier
             .fillMaxWidth()
-            .then(if (singleLine) Modifier.heightIn(min = MosaicDesign.FIELD_MIN.dp) else Modifier)
+            .then(if (singleLine) Modifier.heightIn(min = MosaicDesign.FIELD_MIN.dp) else Modifier.heightIn(min = MosaicDesign.TEXTAREA_MIN.dp))
             .clip(shape)
             .background(background, shape)
             .drawBehind {
@@ -635,9 +576,7 @@ internal fun MosaicField(node: UiElement, runtime: MosaicRuntime, singleLine: Bo
             node.attrs["placeholder"]?.let {
                 Text(
                     it,
-                    fontSize = fontSize.sp,
-                    letterSpacing = tracking(MosaicDesign.BODY_TRACKING),
-                    color = palette.onSurfaceVariant,
+                    style = mosaicTextStyle(fontSize, MosaicDesign.BODY_TRACKING, lineHeight, color = palette.onSurfaceVariant),
                 )
             }
         }
@@ -667,16 +606,10 @@ internal fun MosaicField(node: UiElement, runtime: MosaicRuntime, singleLine: Bo
                 },
                 singleLine = singleLine,
                 minLines = if (singleLine) 1 else (node.attrs["rows"]?.toIntOrNull() ?: 3),
-                textStyle = TextStyle(
-                    fontSize = fontSize.sp,
-                    color = palette.onSurface,
-                    lineHeight = (fontSize * lineHeight).sp,
-                    letterSpacing = tracking(MosaicDesign.BODY_TRACKING),
-                ),
+                textStyle = mosaicTextStyle(fontSize, MosaicDesign.BODY_TRACKING, lineHeight, color = palette.onSurface),
                 cursorBrush = SolidColor(palette.primary),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = if (singleLine) 24.dp else 70.dp)
                     .onFocusChanged { focused = it.isFocused },
                 decorationBox = { inner ->
                     Box {
@@ -689,15 +622,6 @@ internal fun MosaicField(node: UiElement, runtime: MosaicRuntime, singleLine: Bo
     }
 }
 
-/**
- * The opt-in gliding caret of `<input caret="smooth">` (Web `renderer/web/caret.js`).
- *
- * The native caret is hidden (`cursorBrush` transparent) and a 2dp Primary bar is
- * placed at the layout's cursor rectangle, gliding there over 90ms
- * (`cubic-bezier(0.2, 0, 0, 1)`); it stays lit while the user types and blinks
- * again 700ms after the last keystroke, like Word. A selection or an IME
- * composition hands the caret back to the platform, exactly like the Web module.
- */
 @Composable
 private fun SmoothCaretField(
     node: UiElement,
@@ -774,17 +698,11 @@ private fun SmoothCaretField(
             },
             singleLine = singleLine,
             minLines = if (singleLine) 1 else (node.attrs["rows"]?.toIntOrNull() ?: 3),
-            textStyle = TextStyle(
-                fontSize = fontSize.sp,
-                color = palette.onSurface,
-                lineHeight = (fontSize * lineHeight).sp,
-                letterSpacing = tracking(MosaicDesign.BODY_TRACKING),
-            ),
+            textStyle = mosaicTextStyle(fontSize, MosaicDesign.BODY_TRACKING, lineHeight, color = palette.onSurface),
             cursorBrush = SolidColor(if (composing) palette.primary else Color.Transparent),
             onTextLayout = { layout = it },
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = if (singleLine) 24.dp else 70.dp)
                 .onFocusChanged { onFocusChanged(it.isFocused) },
             decorationBox = { inner ->
                 Box {
@@ -805,9 +723,8 @@ private fun SmoothCaretField(
         )
     }
 }
-
 @Composable
-internal fun MosaicSelect(node: UiElement, runtime: MosaicRuntime) {
+internal fun MosaicSelect(node: UiElement, runtime: MosaicRuntime, fill: Boolean = false) {
     val palette = LocalMosaicPalette.current
     val options = node.childElements.filter { it.tag == "option" }
     val current = node.value as? String ?: ""
@@ -832,7 +749,7 @@ internal fun MosaicSelect(node: UiElement, runtime: MosaicRuntime) {
     Box {
         Row(
             Modifier
-                .fillMaxWidth()
+                .then(if (fill) Modifier.fillMaxWidth() else Modifier.widthIn(min = MosaicDesign.SELECT_MIN_WIDTH.dp))
                 .widthIn(min = MosaicDesign.SELECT_MIN_WIDTH.dp)
                 .heightIn(min = MosaicDesign.FIELD_MIN.dp)
                 .onSizeChanged { widthPx = it.width }
@@ -855,19 +772,15 @@ internal fun MosaicSelect(node: UiElement, runtime: MosaicRuntime) {
         ) {
             Text(
                 text = selected?.let { textContent(it) } ?: "",
-                fontSize = MosaicDesign.BODY_SIZE.sp,
-                letterSpacing = tracking(MosaicDesign.BODY_TRACKING),
-                color = palette.onSurface,
+                style = mosaicTextStyle(MosaicDesign.BODY_SIZE, MosaicDesign.BODY_TRACKING, color = palette.onSurface),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            Icon(
-                Icons.Filled.ArrowDropDown,
-                contentDescription = null,
-                tint = palette.onSurfaceVariant,
-                modifier = Modifier.graphicsLayer { rotationZ = chevron },
-            )
+            // `.mb-select-chevron` is the renderer's 20px chevron-down line icon.
+            Box(Modifier.graphicsLayer { rotationZ = chevron }) {
+                MosaicGlyphIcon(MosaicGlyph.CHEVRON_DOWN, 20.dp, palette.onSurfaceVariant)
+            }
         }
         if (expanded) {
             Popup(
@@ -906,10 +819,12 @@ internal fun MosaicSelect(node: UiElement, runtime: MosaicRuntime) {
                         ) {
                             Text(
                                 textContent(option),
-                                fontSize = MosaicDesign.MENU_SIZE.sp,
-                                fontWeight = FontWeight.Medium,
-                                letterSpacing = tracking(MosaicDesign.MENU_TRACKING),
-                                color = palette.onSurface,
+                                style = mosaicTextStyle(
+                                    MosaicDesign.MENU_SIZE,
+                                    MosaicDesign.MENU_TRACKING,
+                                    weight = FontWeight.Medium,
+                                    color = palette.onSurface,
+                                ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
@@ -928,12 +843,7 @@ internal fun MosaicSelect(node: UiElement, runtime: MosaicRuntime) {
                                     scaleY = 0.6f + 0.4f * check
                                 },
                             ) {
-                                Icon(
-                                    Icons.Filled.Check,
-                                    contentDescription = null,
-                                    tint = palette.primary,
-                                    modifier = Modifier.size(20.dp),
-                                )
+                                MosaicGlyphIcon(MosaicGlyph.CHECK, 20.dp, palette.primary)
                             }
                         }
                     }
@@ -945,12 +855,6 @@ internal fun MosaicSelect(node: UiElement, runtime: MosaicRuntime) {
 
 
 // --- controls --------------------------------------------------------------------------
-
-private fun checkMarkPath(): Path = Path().apply {
-    moveTo(2f, 7.6f)
-    lineTo(6.4f, 12f)
-    lineTo(14f, 3.4f)
-}
 
 @Composable
 internal fun MosaicCheckbox(node: UiElement, runtime: MosaicRuntime, text: String) {
@@ -964,67 +868,81 @@ internal fun MosaicCheckbox(node: UiElement, runtime: MosaicRuntime, text: Strin
     }
     Row(
         Modifier
-            .heightIn(min = 40.dp)
+            .heightIn(min = MosaicDesign.CONTROL_MIN.dp)
             .onFocusChanged { focused = it.isFocused }
             .mosaicClickable(enabled = !node.disabled, role = Role.Checkbox) { runtime.handleChange(node, !checked) },
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(MosaicDesign.CONTROL_GAP.dp),
     ) {
         Box(
             Modifier
-                .size(24.dp)
+                .size(MosaicDesign.CHECKBOX_BOX.dp)
                 .clip(shape)
                 .background(if (checked) palette.primary else Color.Transparent)
-                .border(2.dp, if (checked) palette.primary else palette.outline, shape)
+                .border(MosaicDesign.CHECKBOX_BORDER.dp, if (checked) palette.primary else palette.outline, shape)
                 .mosaicFocusRing(focused, shape, palette.primaryTint),
             contentAlignment = Alignment.Center,
         ) {
-            val path = remember { checkMarkPath() }
+            // `.mb-checkbox-mark` is a 16px svg spanning the 24-unit check path
+            // (`ICON.check`, stroke 2.6): the glyph is centred in the box and the
+            // stroke scales with the 16/24 viewBox like the browser's SVG.
+            val full = remember { MosaicPaths[MosaicGlyph.CHECK.path] }
             val measure = remember { PathMeasure() }
-            Canvas(Modifier.size(16.dp)) {
-                if (mark.value <= 0f) return@Canvas
-                measure.setPath(path, false)
-                val drawn = Path()
-                measure.getSegment(0f, measure.length * mark.value, drawn, true)
-                drawPath(drawn, color = palette.onPrimary, style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round))
+            Canvas(Modifier.size(MosaicDesign.CHECKBOX_MARK.dp)) {
+                val progress = mark.value
+                if (progress <= 0f) return@Canvas
+                val unit = size.width / 24f
+                scale(unit, unit, pivot = Offset.Zero) {
+                    measure.setPath(full, false)
+                    val drawn = Path()
+                    measure.getSegment(0f, measure.length * progress, drawn, true)
+                    drawPath(
+                        drawn,
+                        color = palette.onPrimary,
+                        style = Stroke(
+                            width = MosaicDesign.CHECKBOX_MARK_STROKE,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        ),
+                    )
+                }
             }
         }
         if (text.isNotEmpty()) {
             Text(
                 text,
-                fontSize = MosaicDesign.BODY_SIZE.sp,
-                letterSpacing = tracking(MosaicDesign.BODY_TRACKING),
-                color = palette.onSurface,
+                style = mosaicTextStyle(MosaicDesign.BODY_SIZE, MosaicDesign.BODY_TRACKING, color = palette.onSurface),
             )
         }
     }
 }
-
 @Composable
 internal fun MosaicSwitch(node: UiElement, runtime: MosaicRuntime, text: String) {
     val palette = LocalMosaicPalette.current
     val checked = node.value == true
-    val thumbShift by animateFloatAsState(if (checked) 18f else 0f, tween(220, easing = MosaicMotion.EmphasizedIn), label = "thumb")
+    val thumbShift by animateFloatAsState(if (checked) MosaicDesign.SWITCH_SHIFT else 0f, tween(220, easing = MosaicMotion.EmphasizedIn), label = "thumb")
     val handleSize by animateFloatAsState(if (checked) 24f else 22f, tween(200, easing = MosaicMotion.EmphasizedIn), label = "handle")
     val density = LocalDensity.current
     var focused by remember { mutableStateOf(false) }
     Row(
         Modifier
-            .heightIn(min = 40.dp)
+            .heightIn(min = MosaicDesign.CONTROL_MIN.dp)
             .onFocusChanged { focused = it.isFocused }
             .mosaicClickable(enabled = !node.disabled, role = Role.Switch) { runtime.handleChange(node, !checked) },
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(MosaicDesign.CONTROL_GAP.dp),
     ) {
         Box(
             Modifier
-                .width(52.dp)
-                .height(32.dp)
+                .width(MosaicDesign.SWITCH_WIDTH.dp)
+                .height(MosaicDesign.SWITCH_HEIGHT.dp)
                 .clip(MosaicShapes.pill)
                 .background(if (checked) palette.primary else palette.surface)
-                .border(2.dp, if (checked) palette.primary else palette.outline, MosaicShapes.pill)
+                .border(MosaicDesign.SWITCH_BORDER.dp, if (checked) palette.primary else palette.outline, MosaicShapes.pill)
                 .mosaicFocusRing(focused, MosaicShapes.pill, palette.primaryTint)
-                .padding(3.dp),
+                // `.mb-switch-track { border: 2px; padding: 3px }`: the 3px padding sits
+                // inside the 2px border, so the knob starts 5px in from the track edge.
+                .padding((MosaicDesign.SWITCH_BORDER + MosaicDesign.SWITCH_PADDING).dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             Box(
@@ -1038,14 +956,11 @@ internal fun MosaicSwitch(node: UiElement, runtime: MosaicRuntime, text: String)
         if (text.isNotEmpty()) {
             Text(
                 text,
-                fontSize = MosaicDesign.BODY_SIZE.sp,
-                letterSpacing = tracking(MosaicDesign.BODY_TRACKING),
-                color = palette.onSurface,
+                style = mosaicTextStyle(MosaicDesign.BODY_SIZE, MosaicDesign.BODY_TRACKING, color = palette.onSurface),
             )
         }
     }
 }
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MosaicRadioGroup(node: UiElement, runtime: MosaicRuntime) {
@@ -1062,13 +977,13 @@ internal fun MosaicRadioGroup(node: UiElement, runtime: MosaicRuntime) {
             val dot by animateFloatAsState(if (on) 1f else 0f, tween(200, easing = MosaicMotion.EmphasizedIn), label = "radio")
             Row(
                 Modifier
-                    .heightIn(min = 40.dp)
+                    .heightIn(min = MosaicDesign.CONTROL_MIN.dp)
                     .mosaicClickable(role = Role.RadioButton) {
                         runtime.handleChange(node, value)
                         runtime.requestDispatch(node, "change")
                     },
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(MosaicDesign.CONTROL_GAP.dp),
             ) {
                 Box(
                     Modifier
@@ -1079,7 +994,7 @@ internal fun MosaicRadioGroup(node: UiElement, runtime: MosaicRuntime) {
                 ) {
                     Box(
                         Modifier
-                            .size(11.dp)
+                            .size(MosaicDesign.RADIO_DOT.dp)
                             .graphicsLayer {
                                 scaleX = dot
                                 scaleY = dot
@@ -1090,9 +1005,7 @@ internal fun MosaicRadioGroup(node: UiElement, runtime: MosaicRuntime) {
                 }
                 Text(
                     textContent(radio),
-                    fontSize = MosaicDesign.BODY_SIZE.sp,
-                    letterSpacing = tracking(MosaicDesign.BODY_TRACKING),
-                    color = palette.onSurface,
+                    style = mosaicTextStyle(MosaicDesign.BODY_SIZE, MosaicDesign.BODY_TRACKING, color = palette.onSurface),
                 )
             }
         }
@@ -1288,7 +1201,10 @@ internal fun MosaicTabs(node: UiElement, runtime: MosaicRuntime) {
     val palette = LocalMosaicPalette.current
     val tabs = node.childElements.filter { it.tag == "tab" }
     val selected = node.value as? String ?: ""
-    val positions = remember(node) { mutableStateMapOf<Int, Pair<Float, Float>>() }
+    // Not keyed on `node`: a re-emitted tree gives a fresh UiElement but the same
+    // tabs, and dropping the measured tab widths would animate the indicator back
+    // to zero width.
+    val positions = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
     val index = tabs.indexOfFirst { it.attrs["value"] == selected }.coerceAtLeast(0)
     val indicatorX by animateFloatAsState(positions[index]?.first ?: 0f, tween(220, easing = MosaicMotion.EmphasizedIn), label = "tab-x")
     val indicatorWidth by animateFloatAsState(positions[index]?.second ?: 0f, tween(220, easing = MosaicMotion.EmphasizedIn), label = "tab-w")
@@ -1306,6 +1222,7 @@ internal fun MosaicTabs(node: UiElement, runtime: MosaicRuntime) {
                         size = Size(size.width, thickness),
                     )
                 },
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             tabs.forEachIndexed { tabIndex, tab ->
@@ -1328,20 +1245,19 @@ internal fun MosaicTabs(node: UiElement, runtime: MosaicRuntime) {
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val tint = if (active) palette.primary else palette.onSurfaceVariant
                     tab.attrs["icon"]?.let {
-                        Icon(
-                            mosaicIcon(it),
-                            contentDescription = null,
-                            tint = if (active) palette.primary else palette.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        // `.mb-tab .mb-symbol { font-size: 18px }`
+                        MosaicSymbol(mosaicIconName(it), 18.dp, tint)
                     }
                     Text(
                         labelOf(tab, runtime),
-                        fontSize = tab.fontSize(MosaicDesign.BODY_SIZE).sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = tracking(MosaicDesign.BODY_TRACKING),
-                        color = if (active) palette.primary else palette.onSurfaceVariant,
+                        style = mosaicTextStyle(
+                            tab.fontSize(MosaicDesign.BODY_SIZE),
+                            MosaicDesign.BODY_TRACKING,
+                            weight = FontWeight.Bold,
+                            color = tint,
+                        ),
                         maxLines = 1,
                     )
                 }
@@ -1358,7 +1274,6 @@ internal fun MosaicTabs(node: UiElement, runtime: MosaicRuntime) {
         )
     }
 }
-
 @Composable
 internal fun MosaicBottomNav(node: UiElement, runtime: MosaicRuntime) {
     val palette = LocalMosaicPalette.current
@@ -1376,50 +1291,67 @@ internal fun MosaicBottomNav(node: UiElement, runtime: MosaicRuntime) {
                     size = Size(size.width, thickness),
                 )
             }
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceAround,
+            .padding(horizontal = MosaicDesign.NAV_PADDING_H.dp, vertical = MosaicDesign.NAV_PADDING_V.dp),
+        horizontalArrangement = Arrangement.spacedBy(MosaicDesign.NAV_GAP.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         items.forEach { item ->
             val active = item.attrs["value"] == current
             val indicator by animateFloatAsState(if (active) 1f else 0f, tween(MosaicMotion.CONTROL, easing = MosaicMotion.EmphasizedIn), label = "nav")
-            Column(
+            // `.mb-bottom-nav-item { flex: 1 1 0; padding: 6px 4px 4px; gap: 2px }`
+            Box(
                 Modifier
+                    .weight(1f)
                     .mosaicClickable {
                         runtime.handleChange(node, item.attrs["value"] ?: "")
                         runtime.requestDispatch(node, "change")
                         runtime.requestDispatch(item, "click")
                     }
-                    .padding(start = 4.dp, end = 4.dp, top = MosaicDesign.NAV_PADDING_V.dp, bottom = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .padding(
+                        start = MosaicDesign.NAV_ITEM_PADDING_H.dp,
+                        end = MosaicDesign.NAV_ITEM_PADDING_H.dp,
+                        top = MosaicDesign.NAV_ITEM_PADDING_TOP.dp,
+                        bottom = MosaicDesign.NAV_ITEM_PADDING_H.dp,
+                    ),
             ) {
-                Box(Modifier.width(56.dp).height(30.dp), contentAlignment = Alignment.Center) {
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                alpha = indicator
-                                scaleX = 0.8f + 0.2f * indicator
-                                scaleY = 0.8f + 0.2f * indicator
-                            }
-                            .clip(MosaicShapes.pill)
-                            .background(palette.primaryContainer, MosaicShapes.pill),
-                    )
-                    Icon(
-                        mosaicIcon(item.attrs["icon"]),
-                        contentDescription = null,
-                        tint = if (active) palette.onPrimaryContainer else palette.onSurfaceVariant,
-                        modifier = Modifier.size(24.dp),
+                // The pill is out of flow on the Web (`top: 4px` on the item); here it
+                // sits 2dp above the padded content so its top lands 4dp below the item.
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(y = (MosaicDesign.NAV_INDICATOR_TOP - MosaicDesign.NAV_ITEM_PADDING_TOP).dp)
+                        .width(MosaicDesign.NAV_INDICATOR_WIDTH.dp)
+                        .height(MosaicDesign.NAV_INDICATOR_HEIGHT.dp)
+                        .graphicsLayer {
+                            alpha = indicator
+                            scaleX = 0.8f + 0.2f * indicator
+                            scaleY = 0.8f + 0.2f * indicator
+                        }
+                        .clip(MosaicShapes.pill)
+                        .background(palette.primaryContainer, MosaicShapes.pill),
+                )
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    // `.mb-bottom-nav-icon { margin-top: 5px; font-size: 24px }`
+                    Box(Modifier.padding(top = MosaicDesign.NAV_ICON_TOP.dp)) {
+                        MosaicSymbol(
+                            mosaicIconName(item.attrs["icon"]),
+                            MosaicDesign.NAV_ICON.dp,
+                            if (active) palette.onPrimaryContainer else palette.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.height(MosaicDesign.NAV_ITEM_GAP.dp))
+                    Text(
+                        item.attrs["label"] ?: "",
+                        style = mosaicTextStyle(
+                            MosaicDesign.NAV_LABEL_SIZE,
+                            MosaicDesign.BODY_TRACKING,
+                            weight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            color = if (active) palette.onPrimaryContainer else palette.onSurfaceVariant,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Text(
-                    item.attrs["label"] ?: "",
-                    fontSize = MosaicDesign.NAV_LABEL_SIZE.sp,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                    letterSpacing = tracking(MosaicDesign.BODY_TRACKING),
-                    color = if (active) palette.onPrimaryContainer else palette.onSurfaceVariant,
-                    maxLines = 1,
-                )
             }
         }
     }
@@ -1430,29 +1362,32 @@ internal fun MosaicBottomNav(node: UiElement, runtime: MosaicRuntime) {
 @Composable
 internal fun MosaicToolbar(node: UiElement, content: @Composable () -> Unit) {
     val palette = LocalMosaicPalette.current
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .clip(MosaicShapes.group)
-            .background(palette.surfaceContainer)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            node.attrs["title"] ?: textContent(node),
-            fontSize = MosaicDesign.TOOLBAR_TITLE_SIZE.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = tracking(MosaicDesign.TOOLBAR_TITLE_TRACKING),
-            color = palette.onSurface,
-            maxLines = 1,
-            modifier = Modifier.weight(1f).padding(start = 6.dp),
-        )
-        content()
+    CompositionLocalProvider(LocalInToolbar provides true) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = MosaicDesign.TOOLBAR_MIN.dp)
+                .clip(MosaicShapes.group)
+                .background(palette.surfaceContainer)
+                .padding(horizontal = MosaicDesign.TOOLBAR_PADDING_H.dp, vertical = MosaicDesign.TOOLBAR_PADDING_V.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                node.attrs["title"] ?: textContent(node),
+                style = mosaicTextStyle(
+                    MosaicDesign.TOOLBAR_TITLE_SIZE,
+                    MosaicDesign.TOOLBAR_TITLE_TRACKING,
+                    weight = FontWeight.Bold,
+                    color = palette.onSurface,
+                ),
+                maxLines = 1,
+                modifier = Modifier.weight(1f).padding(start = MosaicDesign.TOOLBAR_TITLE_OFFSET.dp),
+            )
+            content()
+        }
     }
 }
-
 @Composable
 internal fun MosaicChatBubble(node: UiElement, text: String) {
     val palette = LocalMosaicPalette.current
@@ -1481,23 +1416,30 @@ internal fun MosaicChatBubble(node: UiElement, text: String) {
                 node.attrs["author"]?.let {
                     Text(
                         it,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (sent) palette.onPrimary.copy(alpha = 0.86f) else palette.primary,
+                        style = mosaicTextStyle(
+                            12f,
+                            MosaicDesign.BODY_TRACKING,
+                            weight = FontWeight.Bold,
+                            color = if (sent) palette.onPrimary.copy(alpha = 0.86f) else palette.primary,
+                        ),
                     )
                 }
                 Text(
                     text,
-                    fontSize = node.fontSize(MosaicDesign.BODY_SIZE).sp,
-                    lineHeight = (node.fontSize(MosaicDesign.BODY_SIZE) * MosaicDesign.BODY_LINE_HEIGHT).sp,
-                    letterSpacing = tracking(MosaicDesign.BODY_TRACKING),
-                    color = if (sent) palette.onPrimary else palette.onPrimaryContainer,
+                    style = mosaicTextStyle(
+                        node.fontSize(MosaicDesign.BODY_SIZE),
+                        MosaicDesign.BODY_TRACKING,
+                        color = if (sent) palette.onPrimary else palette.onPrimaryContainer,
+                    ),
                 )
                 node.attrs["time"]?.let {
                     Text(
                         it,
-                        fontSize = 11.sp,
-                        color = if (sent) palette.onPrimary.copy(alpha = 0.8f) else palette.onSurfaceVariant,
+                        style = mosaicTextStyle(
+                            11f,
+                            MosaicDesign.BODY_TRACKING,
+                            color = if (sent) palette.onPrimary.copy(alpha = 0.8f) else palette.onSurfaceVariant,
+                        ),
                         modifier = Modifier.align(Alignment.End),
                     )
                 }
@@ -1526,20 +1468,27 @@ internal fun MosaicFab(node: UiElement, runtime: MosaicRuntime, text: String) {
             .onFocusChanged { focused = it.isFocused }
             .mosaicFocusRing(focused, shape, palette.primary)
             .mosaicClickable(interaction = interaction) { runtime.requestDispatch(node, "click") },
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        LabelGroup(labelBlur, node) {
-            node.attrs["icon"]?.let {
-                Icon(mosaicIcon(it), contentDescription = null, tint = palette.onPrimaryContainer, modifier = Modifier.size(24.dp))
+        LabelGroup(labelBlur, node, gap = 10.dp) {
+            val icon = node.attrs["icon"]
+            if (icon != null) {
+                // `.mb-fab .mb-symbol { font-size: 24px }` and the 60dp pill centres it.
+                MosaicSymbol(mosaicIconName(icon), 24.dp, palette.onPrimaryContainer)
+            } else if (text.isEmpty()) {
+                // A FAB without `icon` falls back to the renderer's 20px plus glyph.
+                MosaicGlyphIcon(MosaicGlyph.PLUS, 20.dp, palette.onPrimaryContainer)
             }
             if (text.isNotEmpty()) {
                 Text(
                     text,
-                    fontSize = MosaicDesign.BODY_SIZE.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = tracking(MosaicDesign.BODY_TRACKING),
-                    color = palette.onPrimaryContainer,
+                    style = mosaicTextStyle(
+                        MosaicDesign.BODY_SIZE,
+                        MosaicDesign.BODY_TRACKING,
+                        weight = FontWeight.Bold,
+                        color = palette.onPrimaryContainer,
+                    ),
                 )
             }
         }
@@ -1562,14 +1511,12 @@ internal fun MosaicFabAction(node: UiElement, runtime: MosaicRuntime) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         node.attrs["icon"]?.let {
-            Icon(mosaicIcon(it), contentDescription = null, tint = palette.onSurface, modifier = Modifier.size(18.dp))
+            // `.mb-fab-action` inherits its 14px font: the symbol is 1em.
+            MosaicSymbol(mosaicIconName(it), MosaicDesign.FAB_ACTION_ICON.dp, palette.onSurface)
         }
         Text(
             node.attrs["label"] ?: "",
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
-            letterSpacing = tracking(MosaicDesign.BODY_TRACKING),
-            color = palette.onSurface,
+            style = mosaicTextStyle(14f, MosaicDesign.BODY_TRACKING, weight = FontWeight.Medium, color = palette.onSurface),
         )
     }
 }
@@ -1592,6 +1539,7 @@ internal fun MosaicListRow(
     draggable: Boolean = false,
     dragging: Boolean = false,
     showHandle: Boolean = false,
+    topDivider: Boolean = false,
     onNavigate: () -> Unit = {},
     onDragStart: () -> Unit = {},
     onDrag: (Float) -> Unit = {},
@@ -1616,6 +1564,18 @@ internal fun MosaicListRow(
             .heightIn(min = MosaicDesign.LIST_ROW_MIN.dp)
             .then(if (dragging) Modifier.mosaicShadow(MosaicElevation.HIGH, shape) else Modifier)
             .background(background)
+            // `.mb-list-item + .mb-list-item { border-top: 1px solid … }` is inside the
+            // row's 60px (border-box), so the separator takes 1dp of the row's height
+            // instead of adding one between rows.
+            .drawBehind {
+                if (topDivider) {
+                    drawRect(
+                        palette.outlineVariant,
+                        topLeft = Offset.Zero,
+                        size = Size(size.width, 1.dp.toPx()),
+                    )
+                }
+            }
             .onFocusChanged { focused = it.isFocused }
             .mosaicFocusRing(focused, shape, palette.primaryTint)
             // The drag detector sits in front of the click so its long press still
@@ -1642,35 +1602,28 @@ internal fun MosaicListRow(
                 onNavigate()
                 runtime.requestDispatch(node, "click")
             }
-            .padding(horizontal = MosaicDesign.LIST_ROW_PADDING_H.dp, vertical = MosaicDesign.LIST_ROW_PADDING_V.dp),
+            .padding(
+                start = MosaicDesign.LIST_ROW_PADDING_H.dp,
+                end = MosaicDesign.LIST_ROW_PADDING_H.dp,
+                top = (MosaicDesign.LIST_ROW_PADDING_V + if (topDivider) 1f else 0f).dp,
+                bottom = MosaicDesign.LIST_ROW_PADDING_V.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(MosaicDesign.LIST_ROW_GAP.dp),
     ) {
         if (showHandle) {
-            Icon(
-                Icons.Filled.DragHandle,
-                contentDescription = null,
-                tint = palette.onSurfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier.size(18.dp),
-            )
+            // `.mb-drag-handle`: the 0f8 'drag' symbol at 18px, muted and 70% opaque,
+            // with a 2px right margin before the row gap.
+            Box(Modifier.padding(end = MosaicDesign.DRAG_HANDLE_OFFSET.dp)) {
+                MosaicSymbol("drag", MosaicDesign.DRAG_HANDLE.dp, palette.onSurfaceVariant, alpha = 0.7f)
+            }
         }
         node.attrs["icon"]?.let {
-            Icon(mosaicIcon(it), contentDescription = null, tint = palette.onSurfaceVariant, modifier = Modifier.size(22.dp))
+            // `.mb-list-item .mb-symbol` inherits the 15px row font.
+            MosaicSymbol(mosaicIconName(it), MosaicDesign.LIST_ICON.dp, palette.onSurfaceVariant)
         }
         LabelGroup(labelBlur, node) {
             content()
-            // The trailing value belongs to the label group: it sits after the
-            // weighted label box, exactly where the stylesheet's `.mb-list-item`
-            // puts it, and it fades with the label when an alert takes over.
-            node.attrs["value"]?.let {
-                Text(
-                    it,
-                    fontSize = 14.sp,
-                    letterSpacing = tracking(MosaicDesign.BODY_TRACKING),
-                    color = palette.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
         }
     }
 }
@@ -1759,18 +1712,11 @@ internal fun MosaicListBlock(
 
     MosaicList(node) {
         order.forEachIndexed { index, item ->
-            if (index > 0) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(MosaicDesign.DIVIDER.dp)
-                        .background(palette.outlineVariant),
-                )
-            }
             val isDragging = item === dragging
             MosaicListRow(
                 node = item,
                 runtime = runtime,
+                topDivider = index > 0,
                 modifier = Modifier
                     .zIndex(if (isDragging) 2f else 0f)
                     .graphicsLayer { translationY = if (isDragging) dragOffset else 0f }
@@ -1841,18 +1787,17 @@ internal fun MosaicAccordionItem(
         ) {
             Text(
                 node.attrs["title"] ?: "",
-                fontSize = MosaicDesign.LIST_LABEL_SIZE.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = tracking(MosaicDesign.BODY_TRACKING),
-                color = palette.onSurface,
+                style = mosaicTextStyle(
+                    MosaicDesign.LIST_LABEL_SIZE,
+                    MosaicDesign.BODY_TRACKING,
+                    weight = FontWeight.Bold,
+                    color = palette.onSurface,
+                ),
                 modifier = Modifier.weight(1f),
             )
-            Icon(
-                Icons.Filled.KeyboardArrowDown,
-                contentDescription = null,
-                tint = palette.onSurfaceVariant,
-                modifier = Modifier.graphicsLayer { rotationZ = chevron },
-            )
+            Box(Modifier.graphicsLayer { rotationZ = chevron }) {
+                MosaicGlyphIcon(MosaicGlyph.CHEVRON_DOWN, 20.dp, palette.onSurfaceVariant)
+            }
         }
         Collapsible(visible = open) {
             Column(
@@ -1887,7 +1832,9 @@ internal fun MosaicSidebarOverlay(
     if (!mounted) return
     val fraction = progress.value
     val panelShape = MosaicShapes.corners(topEnd = 20.dp, bottomEnd = 20.dp)
-    Box(Modifier.fillMaxSize()) {
+    // `width: min(320px, 86vw)`
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val panelWidth = minOf(maxWidth * MosaicDesign.SIDEBAR_FRACTION, MosaicDesign.SIDEBAR_MAX.dp)
         Box(
             Modifier
                 .fillMaxSize()
@@ -1897,8 +1844,7 @@ internal fun MosaicSidebarOverlay(
         Box(
             Modifier
                 .fillMaxHeight()
-                .fillMaxWidth(MosaicDesign.SIDEBAR_FRACTION)
-                .widthIn(max = MosaicDesign.SIDEBAR_MAX.dp)
+                .width(panelWidth)
                 .graphicsLayer { translationX = -size.width * (1f - fraction) }
                 .mosaicShadow(MosaicElevation.OVERLAY, panelShape)
                 .clip(panelShape)
@@ -1968,10 +1914,12 @@ internal fun MosaicBottomSheetOverlay(
             node.attrs["title"]?.let {
                 Text(
                     it,
-                    fontSize = MosaicDesign.SHEET_TITLE_SIZE.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = tracking(MosaicDesign.SHEET_TITLE_TRACKING),
-                    color = palette.onSurface,
+                    style = mosaicTextStyle(
+                        MosaicDesign.SHEET_TITLE_SIZE,
+                        MosaicDesign.SHEET_TITLE_TRACKING,
+                        weight = FontWeight.Bold,
+                        color = palette.onSurface,
+                    ),
                     modifier = Modifier.padding(bottom = 12.dp),
                 )
             }
@@ -2071,19 +2019,24 @@ internal fun MosaicDialog(
             ) {
                 Text(
                     title,
-                    fontSize = MosaicDesign.DIALOG_TITLE_SIZE.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    lineHeight = (MosaicDesign.DIALOG_TITLE_SIZE * MosaicDesign.DIALOG_TITLE_LINE_HEIGHT).sp,
-                    letterSpacing = tracking(MosaicDesign.BODY_TRACKING),
-                    color = palette.onSurface,
+                    style = mosaicTextStyle(
+                        MosaicDesign.DIALOG_TITLE_SIZE,
+                        MosaicDesign.BODY_TRACKING,
+                        MosaicDesign.DIALOG_TITLE_LINE_HEIGHT,
+                        FontWeight.Bold,
+                        palette.onSurface,
+                    ),
                     modifier = Modifier.padding(bottom = 12.dp),
                 )
                 Text(
                     message,
-                    fontSize = MosaicDesign.BODY_SIZE.sp,
-                    lineHeight = (MosaicDesign.BODY_SIZE * MosaicDesign.BODY_LINE_HEIGHT).sp,
-                    letterSpacing = tracking(MosaicDesign.BODY_TRACKING),
-                    color = palette.onSurfaceVariant,
+                    style = mosaicTextStyle(
+                        MosaicDesign.BODY_SIZE,
+                        MosaicDesign.BODY_TRACKING,
+                        MosaicDesign.BODY_LINE_HEIGHT,
+                        FontWeight.Normal,
+                        palette.onSurfaceVariant,
+                    ),
                 )
                 Row(
                     Modifier
@@ -2091,7 +2044,9 @@ internal fun MosaicDialog(
                         .padding(top = MosaicDesign.DIALOG_ACTIONS_TOP.dp),
                     horizontalArrangement = Arrangement.spacedBy(MosaicDesign.DIALOG_ACTIONS_GAP.dp, Alignment.End),
                 ) {
-                    MosaicTextButton("OK", onClick = ::close)
+                    // The Web dialog moves focus to OK when it opens (`ok.focus()`), so
+                    // its focus-visible ring shows for as long as the alert is up.
+                    MosaicTextButton("OK", onClick = ::close, showFocusRing = true)
                 }
             }
         }
@@ -2099,17 +2054,19 @@ internal fun MosaicDialog(
 }
 
 @Composable
-internal fun MosaicTextButton(label: String, onClick: () -> Unit) {
+internal fun MosaicTextButton(label: String, onClick: () -> Unit, showFocusRing: Boolean = false) {
     val palette = LocalMosaicPalette.current
     val interaction = remember { MutableInteractionSource() }
     var focused by remember { mutableStateOf(false) }
     Row(
         Modifier
             .heightIn(min = 44.dp)
+            // `.mb-dialog-button:focus-visible { outline: 3px …; outline-offset: 2px }`
+            // sits outside the pill, so it is applied before the clip.
+            .mosaicOuterFocusRing(focused || showFocusRing, MosaicShapes.pill, palette.primaryTint)
             .clip(MosaicShapes.pill)
             .background(pressedTone(interaction, Color.Transparent, palette.primaryContainer))
             .onFocusChanged { focused = it.isFocused }
-            .mosaicFocusRing(focused, MosaicShapes.pill, palette.primaryTint)
             .mosaicClickable(interaction = interaction, onClick = onClick)
             .padding(
                 horizontal = MosaicDesign.DIALOG_BUTTON_PADDING_H.dp,
@@ -2119,10 +2076,13 @@ internal fun MosaicTextButton(label: String, onClick: () -> Unit) {
     ) {
         Text(
             label,
-            fontSize = MosaicDesign.BODY_SIZE.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = tracking(MosaicDesign.BUTTON_TRACKING),
-            color = palette.primary,
+            style = mosaicTextStyle(
+                MosaicDesign.BODY_SIZE,
+                MosaicDesign.BUTTON_TRACKING,
+                MosaicDesign.BODY_LINE_HEIGHT,
+                FontWeight.Bold,
+                palette.primary,
+            ),
         )
     }
 }
@@ -2180,10 +2140,13 @@ internal fun MosaicToast(message: String, actionLabel: String?, onAction: () -> 
     ) {
         Text(
             message,
-            fontSize = MosaicDesign.TOAST_TEXT_SIZE.sp,
-            lineHeight = (MosaicDesign.TOAST_TEXT_SIZE * MosaicDesign.TOAST_LINE_HEIGHT).sp,
-            letterSpacing = tracking(MosaicDesign.BODY_TRACKING),
-            color = Color.White,
+            style = mosaicTextStyle(
+                MosaicDesign.TOAST_TEXT_SIZE,
+                MosaicDesign.BODY_TRACKING,
+                MosaicDesign.TOAST_LINE_HEIGHT,
+                FontWeight.Normal,
+                Color.White,
+            ),
             modifier = Modifier.padding(vertical = 4.dp),
         )
         if (actionLabel != null) {
@@ -2199,9 +2162,12 @@ internal fun MosaicToast(message: String, actionLabel: String?, onAction: () -> 
             ) {
                 Text(
                     actionLabel,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.primaryTint,
+                    style = mosaicTextStyle(
+                        MosaicDesign.BODY_SIZE,
+                        MosaicDesign.BODY_TRACKING,
+                        weight = FontWeight.Bold,
+                        color = palette.primaryTint,
+                    ),
                 )
             }
         }
@@ -2229,10 +2195,7 @@ internal fun MosaicErrorToast(describe: String, onDismiss: () -> Unit) {
     ) {
         Text(
             summary.take(60),
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = tracking(MosaicDesign.BODY_TRACKING),
-            color = palette.onError,
+            style = mosaicTextStyle(14f, MosaicDesign.BODY_TRACKING, 1.4f, FontWeight.Bold, palette.onError),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

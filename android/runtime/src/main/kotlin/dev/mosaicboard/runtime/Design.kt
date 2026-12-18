@@ -16,6 +16,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -155,6 +157,8 @@ object MosaicDesign {
     /** `.mb-dialog-button { padding: 12px 22px }` */
     const val DIALOG_BUTTON_PADDING_H = 22f
     const val DIALOG_BUTTON_PADDING_V = 12f
+    /** `.mb-dialog-button:focus-visible { outline: 3px solid var(--mb-primary-tint); outline-offset: 2px }` */
+    const val DIALOG_FOCUS_OFFSET = 2f
     /** `.mb-toast { min-height: 52px; padding: 0 8px 0 18px }` */
     const val TOAST_MIN = 52f
     const val TOAST_PADDING_START = 18f
@@ -181,10 +185,53 @@ object MosaicDesign {
     /** `.mb-tabs` / `.mb-tab { min-height: 48px; padding: 0 18px }` */
     const val TAB_MIN = 48f
     const val TAB_PADDING_H = 18f
-    /** `.mb-toolbar { min-height: 56px; padding: 6px 8px }` */
+    /** `.mb-toolbar { padding: 6px 8px }` and `.mb-toolbar .mb-button-text { min-height: 40px; padding: 0 12px }` */
     const val TOOLBAR_MIN = 56f
     const val TOOLBAR_PADDING_H = 8f
     const val TOOLBAR_PADDING_V = 6f
+    const val TOOLBAR_BUTTON_MIN = 40f
+    const val TOOLBAR_BUTTON_PADDING_H = 12f
+    /** `.mb-checkbox, .mb-switch, .mb-radio { gap: 12px; min-height: 40px }` */
+    const val CONTROL_GAP = 12f
+    const val CONTROL_MIN = 40f
+    /** `.mb-checkbox-box { width: 24px; height: 24px; border-radius: 6px; border: 2px }` */
+    const val CHECKBOX_BOX = 24f
+    const val CHECKBOX_BORDER = 2f
+    /** `.mb-checkbox-mark { width: 16px; height: 16px }` with a 24-unit path, stroke-width 2.6 */
+    const val CHECKBOX_MARK = 16f
+    const val CHECKBOX_MARK_STROKE = 2.6f
+    /** `.mb-switch-track { width: 52px; height: 32px; border: 2px; padding: 3px }` */
+    const val SWITCH_WIDTH = 52f
+    const val SWITCH_HEIGHT = 32f
+    const val SWITCH_BORDER = 2f
+    const val SWITCH_PADDING = 3f
+    const val SWITCH_SHIFT = 18f
+    /** `.mb-radio-dot { width: 11px; height: 11px }` */
+    const val RADIO_DOT = 11f
+    /** `.mb-list-item .mb-symbol { font-size: 15px }` / `.mb-drag-handle { font-size: 18px; margin-right: 2px }` */
+    const val LIST_ICON = 15f
+    const val DRAG_HANDLE = 18f
+    const val DRAG_HANDLE_OFFSET = 2f
+    /** `.mb-chip .mb-symbol { font-size: 14px }` */
+    const val CHIP_ICON = 14f
+    /** `.mb-button .mb-symbol { font-size: 1.15em }` */
+    const val BUTTON_ICON_EM = 1.15f
+    /** `.mb-bottom-nav-item { padding: 6px 4px 4px; gap: 2px }` */
+    const val NAV_ITEM_PADDING_TOP = 6f
+    const val NAV_ITEM_PADDING_H = 4f
+    const val NAV_ITEM_GAP = 2f
+    /** `.mb-bottom-nav { gap: 4px }` / `.mb-bottom-nav-indicator { top: 4px }` / `.mb-bottom-nav-icon { margin-top: 5px }` */
+    const val NAV_GAP = 4f
+    const val NAV_INDICATOR_TOP = 4f
+    const val NAV_ICON_TOP = 5f
+    const val NAV_ICON = 24f
+    /** `.mb-fab-layer { right: 20px; bottom: 24px }` */
+    const val FAB_RIGHT = 20f
+    const val FAB_BOTTOM = 24f
+    /** `.mb-fab-action .mb-symbol { font-size: 14px }` */
+    const val FAB_ACTION_ICON = 14f
+    /** `.mb-toolbar-title { margin-left: 6px }` */
+    const val TOOLBAR_TITLE_OFFSET = 6f
     /** `.mb-accordion-header { min-height: 60px; padding: 14px 20px }` */
     const val ACCORDION_HEADER_MIN = 60f
     /** `.mb-bottom-nav { padding: 6px 10px }` */
@@ -198,12 +245,33 @@ object MosaicDesign {
 /** `letter-spacing: <em>` from the stylesheet, as a Compose [TextUnit]. */
 fun tracking(em: Float): TextUnit = em.em
 
-/** A text style of the renderer: size in sp, line-height ratio and byte tracking. */
-fun mosaicTextStyle(size: Float, trackingEm: Float = MosaicDesign.BODY_TRACKING, lineHeightRatio: Float? = null): TextStyle =
+/**
+ * CSS line boxes keep the full `line-height` of the font and centre the glyph inside
+ * it (half-leading above and below). Compose trims the extra space of the first and
+ * last line unless told otherwise, which makes a 20px/1.5 text 23.5dp tall instead
+ * of 30dp and shifts every following element up; [MosaicLineHeight] restores the CSS
+ * line box.
+ */
+val MosaicLineHeight: LineHeightStyle = LineHeightStyle(
+    alignment = LineHeightStyle.Alignment.Center,
+    trim = LineHeightStyle.Trim.None,
+)
+
+/** A text style of the renderer: size in sp, line-height ratio, tracking and weight. */
+fun mosaicTextStyle(
+    size: Float,
+    trackingEm: Float = MosaicDesign.BODY_TRACKING,
+    lineHeightRatio: Float = MosaicDesign.BODY_LINE_HEIGHT,
+    weight: FontWeight = FontWeight.Normal,
+    color: Color = Color.Unspecified,
+): TextStyle =
     TextStyle(
+        color = color,
         fontSize = size.sp,
-        lineHeight = ((lineHeightRatio ?: MosaicDesign.BODY_LINE_HEIGHT) * size).sp,
+        fontWeight = weight,
+        lineHeight = (lineHeightRatio * size).sp,
         letterSpacing = trackingEm.em,
+        lineHeightStyle = MosaicLineHeight,
     )
 
 /**
@@ -307,6 +375,36 @@ fun Modifier.mosaicFocusRing(visible: Boolean, shape: Shape, color: Color, inset
             }
         }
         drawPath(path, color = color, style = Stroke(width = inset.toPx()))
+    }
+}
+
+/**
+ * The `:focus-visible` ring drawn outside the shape with `outline-offset` (the dialog
+ * button: `outline: 3px solid var(--mb-primary-tint); outline-offset: 2px`).
+ * The band covers [offset, offset + 3px] outside the element.
+ */
+fun Modifier.mosaicOuterFocusRing(visible: Boolean, shape: Shape, color: Color, offset: Dp = MosaicDesign.DIALOG_FOCUS_OFFSET.dp): Modifier {
+    if (!visible) return this
+    return this.drawWithContent {
+        drawContent()
+        val stroke = MosaicDesign.FOCUS_RING.dp.toPx()
+        val expand = offset.toPx() + stroke / 2f
+        val outline = shape.createOutline(Size(size.width + expand * 2, size.height + expand * 2), layoutDirection, this)
+        val path = Path()
+        when (outline) {
+            is androidx.compose.ui.graphics.Outline.Generic -> path.addPath(outline.path, Offset(-expand, -expand))
+            is androidx.compose.ui.graphics.Outline.Rounded -> path.addRoundRect(
+                androidx.compose.ui.geometry.RoundRect(
+                    -expand,
+                    -expand,
+                    size.width + expand,
+                    size.height + expand,
+                    androidx.compose.ui.geometry.CornerRadius(outline.roundRect.topLeftCornerRadius.x),
+                ),
+            )
+            else -> path.addRect(Rect(-expand, -expand, size.width + expand, size.height + expand))
+        }
+        drawPath(path, color, style = Stroke(width = stroke))
     }
 }
 
