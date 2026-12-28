@@ -1,5 +1,6 @@
 package dev.mosaicboard.runtime
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -38,6 +39,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -46,6 +49,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -96,6 +100,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.delay as coroutineDelay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -185,33 +191,45 @@ internal fun AnimatedValueText(
     modifier: Modifier = Modifier,
     maxLines: Int = Int.MAX_VALUE,
 ) {
-    val previous = remember { mutableStateOf(text) }
+    val last = remember { mutableStateOf(text) }
+    val ghostText = remember { mutableStateOf("") }
     val progress = remember { Animatable(1f) }
     var direction by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(text) {
-        if (text == previous.value) return@LaunchedEffect
-        direction = MosaicMotion.numericDirection(previous.value, text)
+        if (text == last.value) return@LaunchedEffect
+        ghostText.value = last.value
+        last.value = text
+        direction = MosaicMotion.numericDirection(ghostText.value, text)
         progress.snapTo(0f)
         progress.animateTo(
             targetValue = 1f,
             animationSpec = tween(MosaicMotion.FAST + 40, easing = MosaicMotion.Standard),
         )
-        previous.value = text
     }
 
     val fraction = progress.value
-    val travel = 12f
+    // `changeText()`: distance = clamp(rect.height * 0.6, 8, 18) px. A number that grew
+    // rises from above while the old copy leaves downward; a number that shrank drops
+    // from below while the old copy leaves upward.
+    val linePx = with(LocalDensity.current) { style.lineHeight.toPx() }
+    val travel = (linePx * 0.6f).coerceIn(8f, 18f)
+    val incomingY = when {
+        direction > 0 -> -travel * (1f - fraction)
+        direction < 0 -> travel * (1f - fraction)
+        else -> 0f
+    }
+    val ghostY = if (direction > 0) travel * fraction else -travel * fraction
     Box(modifier) {
-        if (fraction < 1f && previous.value != text) {
+        if (fraction < 1f && direction != 0 && ghostText.value != text) {
             Text(
-                text = previous.value,
+                text = ghostText.value,
                 style = style,
                 maxLines = maxLines,
                 overflow = TextOverflow.Clip,
                 modifier = Modifier.graphicsLayer {
                     alpha = 1f - fraction
-                    translationY = if (direction > 0) -travel * fraction else travel * fraction
+                    translationY = ghostY
                 },
             )
         }
@@ -225,7 +243,7 @@ internal fun AnimatedValueText(
                     alpha = 0.2f + 0.8f * fraction
                 } else {
                     alpha = fraction
-                    translationY = if (direction > 0) travel * (1f - fraction) else -travel * (1f - fraction)
+                    translationY = incomingY
                 }
             },
         )
@@ -238,16 +256,26 @@ internal fun AnimatedValueText(
  * Height + fade collapse, the Compose form of `expand()` / `collapse()`: the child
  * is measured at its natural height while the container animates to it, so the
  * content never squashes.
+ *
+ * Without [fadeContent] only the height animates (`_toggleVisible` calls `expand(el)`
+ * with no content). With it — accordion bodies — the content fades in with a 4px blur
+ * 30ms after the height begins (`emphasizedIn` 240ms), and fades out over `FAST` 140ms
+ * `standard` while the height closes on the `close` curve.
  */
 @Composable
 internal fun Collapsible(
     visible: Boolean,
     modifier: Modifier = Modifier,
+    fadeContent: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val progress = remember { Animatable(if (visible) 1f else 0f) }
+    val height = remember { Animatable(if (visible) 1f else 0f) }
+    val fade = remember { Animatable(if (visible) 1f else 0f) }
+    val blurAmount = remember { Animatable(if (visible) 0f else MosaicMotion.CONTENT_BLUR) }
+    val rise = remember { Animatable(0f) }
+
     LaunchedEffect(visible) {
-        progress.animateTo(
+        height.animateTo(
             targetValue = if (visible) 1f else 0f,
             animationSpec = tween(
                 MosaicMotion.COLLAPSE,
@@ -255,18 +283,49 @@ internal fun Collapsible(
             ),
         )
     }
-    if (!visible && progress.value == 0f) return
-    val fraction = progress.value
+    if (fadeContent) {
+        LaunchedEffect(visible) {
+            if (visible) {
+                coroutineDelay(MosaicMotion.EXPAND_DELAY.toLong())
+                rise.snapTo(-4f)
+                launch {
+                    fade.animateTo(1f, tween(MosaicMotion.COLLAPSE, easing = MosaicMotion.Standard))
+                }
+                blurAmount.animateTo(0f, tween(MosaicMotion.COLLAPSE, easing = MosaicMotion.Standard))
+                rise.animateTo(0f, tween(MosaicMotion.COLLAPSE, easing = MosaicMotion.Standard))
+            } else {
+                fade.animateTo(0f, tween(MosaicMotion.FAST, easing = MosaicMotion.Standard))
+                blurAmount.animateTo(MosaicMotion.CONTENT_BLUR, tween(MosaicMotion.FAST, easing = MosaicMotion.Standard))
+            }
+        }
+    } else {
+        LaunchedEffect(visible) {
+            fade.snapTo(if (visible) 1f else 0f)
+            blurAmount.snapTo(0f)
+        }
+    }
+    if (!visible && height.value == 0f) return
+    val fraction = height.value
+    val contentAlpha = if (fadeContent) fade.value else 1f
+    val contentBlur = if (fadeContent) blurAmount.value else 0f
+    val contentRise = if (fadeContent) rise.value else 0f
     Layout(
         content = {
-            Box(Modifier.graphicsLayer { alpha = fraction }) { content() }
+            Box(
+                Modifier
+                    .graphicsLayer {
+                        alpha = contentAlpha
+                        translationY = contentRise
+                    }
+                    .mosaicBlur(contentBlur.dp, enabled = contentBlur > 0.05f),
+            ) { content() }
         },
         modifier = modifier.fillMaxWidth().clipToBounds(),
     ) { measurables, constraints ->
         val placeable = measurables.map { it.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity)) }
         val naturalHeight = placeable.maxOfOrNull { it.height } ?: 0
-        val height = (naturalHeight * fraction).roundToInt().coerceIn(0, naturalHeight)
-        layout(constraints.maxWidth, height) {
+        val heightPx = (naturalHeight * fraction).roundToInt().coerceIn(0, naturalHeight)
+        layout(constraints.maxWidth, heightPx) {
             placeable.forEach { it.place(0, 0) }
         }
     }
@@ -545,21 +604,39 @@ internal fun MosaicField(node: UiElement, runtime: MosaicRuntime, singleLine: Bo
     LaunchedEffect(current) { if (current != local) local = current }
 
     val shape = MosaicShapes.fieldTop
-    val background = if (focused) palette.surfaceContainer else palette.surfaceContainerHigh
+    // `.mb-input { transition: background-color 150ms var(--mb-ease) }`
+    val background by animateColorAsState(
+        targetValue = if (focused) palette.surfaceContainer else palette.surfaceContainerHigh,
+        animationSpec = tween(150, easing = MosaicMotion.Standard),
+        label = "field-bg",
+    )
+    val underline by animateColorAsState(
+        targetValue = if (focused) palette.primary else palette.outline,
+        animationSpec = tween(150, easing = MosaicMotion.Standard),
+        label = "field-line",
+    )
     val fontSize = node.fontSize(MosaicDesign.BODY_SIZE)
     val lineHeight = if (singleLine) MosaicDesign.BODY_LINE_HEIGHT else MosaicDesign.TEXTAREA_LINE_HEIGHT
-    val smooth = node.attrs["caret"] == "smooth"
+    // Web v5 (`74056a7`): smooth caret is the default for every text field;
+    // `caret="native"` opts a field back to the native cursor.
+    val smooth = node.attrs["caret"] != "native"
+    val bringIntoView = remember { BringIntoViewRequester() }
+    LaunchedEffect(focused) {
+        // A focused field scrolls into view above the IME, like the browser does.
+        if (focused) bringIntoView.bringIntoView()
+    }
 
     Column(
         Modifier
             .fillMaxWidth()
+            .bringIntoViewRequester(bringIntoView)
             .then(if (singleLine) Modifier.heightIn(min = MosaicDesign.FIELD_MIN.dp) else Modifier.heightIn(min = MosaicDesign.TEXTAREA_MIN.dp))
             .clip(shape)
             .background(background, shape)
             .drawBehind {
                 val thickness = 1.dp.toPx()
                 drawRect(
-                    color = if (focused) palette.primary else palette.outline,
+                    color = underline,
                     topLeft = Offset(0f, size.height - thickness),
                     size = Size(size.width, thickness),
                 )
@@ -583,7 +660,6 @@ internal fun MosaicField(node: UiElement, runtime: MosaicRuntime, singleLine: Bo
         if (smooth) {
             SmoothCaretField(
                 node = node,
-                runtime = runtime,
                 singleLine = singleLine,
                 value = local,
                 fontSize = fontSize,
@@ -622,10 +698,17 @@ internal fun MosaicField(node: UiElement, runtime: MosaicRuntime, singleLine: Bo
     }
 }
 
+/**
+ * The gliding caret of Web v5 (`renderer/web/caret.js`): the native cursor is
+ * transparent and a 2dp bar glides to the caret the text layout reports (90ms
+ * `standard`), snapping on the first placement after focus. The blink is driven by
+ * [CaretBlinkState]: 700ms solid after focus / typing / composition end, then a
+ * 1.1s cycle (539ms lit, 561ms dark). A range selection or IME composition hands
+ * the caret back to the platform.
+ */
 @Composable
 private fun SmoothCaretField(
     node: UiElement,
-    runtime: MosaicRuntime,
     singleLine: Boolean,
     value: String,
     fontSize: Float,
@@ -644,21 +727,26 @@ private fun SmoothCaretField(
     val caretX = remember { Animatable(0f) }
     val caretY = remember { Animatable(0f) }
     val caretHeight = remember { Animatable(fontSize * lineHeight) }
-    var measured by remember { mutableStateOf(false) }
-    var typing by remember { mutableStateOf(false) }
-    var keystrokes by remember { mutableIntStateOf(0) }
+    // `placed` in caret.js: the first paint after focus snaps, later paints glide.
+    var placed by remember { mutableStateOf(false) }
+    val blink = remember(node) { CaretBlinkState() }
     var lit by remember { mutableStateOf(true) }
 
     val composing = field.composition != null
     val collapsed = field.selection.start == field.selection.end
+    val visible = focused && collapsed && !composing
 
-    // Glide to the caret the layout reports; the first placement snaps.
+    // Glide to the caret the layout reports; the first placement after focus snaps.
     LaunchedEffect(layout, field.selection, field.text, focused) {
         val result = layout ?: return@LaunchedEffect
         if (!focused || !collapsed) return@LaunchedEffect
-        val rect = result.getCursorRect(field.selection.start)
-        if (!measured) {
-            measured = true
+        // The layout can still describe the previous text for one frame after a
+        // programmatic change; clamp the offset to the laid-out text, as the browser
+        // re-measures on the next frame instead of throwing.
+        val offset = field.selection.start.coerceIn(0, result.layoutInput.text.length)
+        val rect = result.getCursorRect(offset)
+        if (!placed) {
+            placed = true
             caretX.snapTo(rect.left)
             caretY.snapTo(rect.top)
             caretHeight.snapTo(rect.height)
@@ -669,22 +757,32 @@ private fun SmoothCaretField(
         caretHeight.animateTo(rect.height, tween(120, easing = MosaicMotion.Standard))
     }
 
-    // Typing parks the blink in its lit state; 700ms of quiet brings it back.
-    LaunchedEffect(keystrokes) {
-        if (keystrokes == 0) return@LaunchedEffect
-        typing = true
-        kotlinx.coroutines.delay(MosaicMotion.CARET_BLINK_RESUME)
-        typing = false
+    // Mirror focus / selection / composition into the blink state machine.
+    LaunchedEffect(focused) {
+        placed = false
+        if (focused) blink.focus() else blink.blur()
+        lit = blink.lit
+    }
+    LaunchedEffect(collapsed) {
+        blink.setCollapsed(collapsed)
+        lit = blink.lit
+    }
+    LaunchedEffect(composing) {
+        if (composing) blink.compositionStart() else blink.compositionEnd()
+        lit = blink.lit
     }
 
-    LaunchedEffect(focused, typing, collapsed, composing) {
-        lit = true
-        if (!focused || typing || !collapsed || composing) return@LaunchedEffect
+    // Tick the state machine once per frame while the caret may be on screen.
+    LaunchedEffect(visible) {
+        lit = blink.lit
+        if (!visible) return@LaunchedEffect
+        var last = androidx.compose.runtime.withFrameMillis { it }
         while (true) {
-            lit = true
-            kotlinx.coroutines.delay(MosaicMotion.CARET_BLINK_ON)
-            lit = false
-            kotlinx.coroutines.delay(MosaicMotion.CARET_BLINK_OFF)
+            androidx.compose.runtime.withFrameMillis { now ->
+                val next = blink.advance(now - last)
+                last = now
+                if (next != lit) lit = next
+            }
         }
     }
 
@@ -693,7 +791,9 @@ private fun SmoothCaretField(
             value = field,
             onValueChange = {
                 field = it
-                keystrokes += 1
+                blink.setCollapsed(it.selection.start == it.selection.end)
+                blink.input()
+                lit = blink.lit
                 onValueChange(it.text)
             },
             singleLine = singleLine,
@@ -708,11 +808,11 @@ private fun SmoothCaretField(
                 Box {
                     if (field.text.isEmpty()) placeholder()
                     inner()
-                    if (focused && collapsed && !composing && lit) {
+                    if (visible && lit) {
                         Box(
                             Modifier
                                 .offset { IntOffset(caretX.value.roundToInt(), caretY.value.roundToInt()) }
-                                .width(2.dp)
+                                .width(MosaicMotion.CARET_WIDTH.dp)
                                 .height(with(LocalDensity.current) { caretHeight.value.toDp() })
                                 .clip(MosaicShapes.corners(1.dp))
                                 .background(palette.primary),
@@ -729,7 +829,9 @@ internal fun MosaicSelect(node: UiElement, runtime: MosaicRuntime, fill: Boolean
     val options = node.childElements.filter { it.tag == "option" }
     val current = node.value as? String ?: ""
     val selected = options.firstOrNull { it.attrs["value"] == current } ?: options.firstOrNull()
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember(node) { mutableStateOf(false) }
+    var menuMounted by remember(node) { mutableStateOf(false) }
+    val menuProgress = remember(node) { Animatable(0f) }
     var widthPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val shape = MosaicShapes.fieldTop
@@ -740,11 +842,30 @@ internal fun MosaicSelect(node: UiElement, runtime: MosaicRuntime, fill: Boolean
         animationSpec = tween(MosaicMotion.MENU, easing = MosaicMotion.EmphasizedIn),
         label = "chevron",
     )
-    val background = pressedTone(
-        interaction,
-        if (expanded) palette.surfaceContainer else palette.surfaceContainerHigh,
-        palette.surfaceContainer,
+    // `.mb-select { transition: background-color 160ms var(--mb-ease) }`
+    val background by animateColorAsState(
+        targetValue = if (expanded) palette.surfaceContainer else palette.surfaceContainerHigh,
+        animationSpec = tween(160, easing = MosaicMotion.Standard),
+        label = "select-bg",
     )
+    val underline by animateColorAsState(
+        targetValue = if (expanded) palette.primary else palette.outline,
+        animationSpec = tween(160, easing = MosaicMotion.Standard),
+        label = "select-line",
+    )
+
+    // Menu enter: 200ms emphasizedIn (`opacity 0→1`, `scale 0.92→1`, `translateY -6px→0`).
+    // Menu exit: 180ms close (`opacity →0`, `scale →0.94`) — the popup stays mounted
+    // while the close animation plays so the menu never vanishes in one frame.
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            menuMounted = true
+            menuProgress.animateTo(1f, tween(MosaicMotion.MENU, easing = MosaicMotion.EmphasizedIn))
+        } else if (menuMounted) {
+            menuProgress.animateTo(0f, tween(MosaicMotion.MENU_CLOSE, easing = MosaicMotion.Close))
+            menuMounted = false
+        }
+    }
 
     Box {
         Row(
@@ -758,7 +879,7 @@ internal fun MosaicSelect(node: UiElement, runtime: MosaicRuntime, fill: Boolean
                 .drawBehind {
                     val thickness = 1.dp.toPx()
                     drawRect(
-                        color = if (expanded) palette.primary else palette.outline,
+                        color = underline,
                         topLeft = Offset(0f, size.height - thickness),
                         size = Size(size.width, thickness),
                     )
@@ -782,7 +903,14 @@ internal fun MosaicSelect(node: UiElement, runtime: MosaicRuntime, fill: Boolean
                 MosaicGlyphIcon(MosaicGlyph.CHEVRON_DOWN, 20.dp, palette.onSurfaceVariant)
             }
         }
-        if (expanded) {
+        if (menuMounted) {
+            val menuFraction = menuProgress.value.coerceIn(0f, 1f)
+            val menuScale = if (expanded) {
+                MosaicMotion.lerp(0.92f, 1f, menuFraction)
+            } else {
+                MosaicMotion.lerp(0.94f, 1f, menuFraction)
+            }
+            val menuShift = if (expanded) with(density) { MosaicMotion.lerp(-6f, 0f, menuFraction).dp.toPx() } else 0f
             Popup(
                 alignment = Alignment.TopStart,
                 offset = IntOffset(0, with(density) { MosaicDesign.FIELD_MIN.dp.roundToPx() }),
@@ -794,6 +922,12 @@ internal fun MosaicSelect(node: UiElement, runtime: MosaicRuntime, fill: Boolean
                         .width(with(density) { widthPx.toDp() })
                         .widthIn(min = MosaicDesign.SELECT_MIN_WIDTH.dp)
                         .heightIn(max = MosaicDesign.MENU_MAX_HEIGHT.dp)
+                        .graphicsLayer {
+                            alpha = menuFraction
+                            scaleX = menuScale
+                            scaleY = menuScale
+                            translationY = menuShift
+                        }
                         .mosaicShadow(MosaicElevation.OVERLAY, MosaicShapes.menu)
                         .clip(MosaicShapes.menu)
                         .background(palette.surface)
@@ -810,8 +944,6 @@ internal fun MosaicSelect(node: UiElement, runtime: MosaicRuntime, fill: Boolean
                                 .mosaicClickable(interaction = rowInteraction) {
                                     expanded = false
                                     runtime.handleChange(node, option.attrs["value"] ?: "")
-                                    runtime.requestDispatch(node, "change")
-                                    runtime.requestDispatch(option, "click")
                                 }
                                 .padding(horizontal = MosaicDesign.MENU_ROW_PADDING_H.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -862,9 +994,31 @@ internal fun MosaicCheckbox(node: UiElement, runtime: MosaicRuntime, text: Strin
     val checked = node.value == true
     val shape = MosaicShapes.corners(topStart = 6.dp, topEnd = 6.dp, bottomEnd = 6.dp, bottomStart = 6.dp)
     val mark = remember { Animatable(if (checked) 1f else 0f) }
+    val boxScale = remember { Animatable(1f) }
+    var first by remember { mutableStateOf(true) }
     var focused by remember { mutableStateOf(false) }
     LaunchedEffect(checked) {
+        if (first) {
+            // A checkbox that starts checked is drawn complete, not re-drawn on mount.
+            first = false
+            mark.snapTo(if (checked) 1f else 0f)
+            boxScale.snapTo(1f)
+            return@LaunchedEffect
+        }
+        // `_animateCheck()`: drawCheck 220ms emphasizedIn + box pop spring (0.86→1),
+        // or the 180ms 1→0.9→1 dip when turning off.
         mark.animateTo(if (checked) 1f else 0f, tween(MosaicMotion.CHECK, easing = MosaicMotion.EmphasizedIn))
+        if (checked) {
+            boxScale.snapTo(0.86f)
+            boxScale.animateTo(1f, tween(MosaicMotion.CONTROL + 60, easing = MosaicMotion.Spring))
+        } else {
+            boxScale.snapTo(1f)
+            boxScale.animateTo(1f, keyframes {
+                durationMillis = MosaicMotion.FAST + 40
+                0.9f at 90
+                1f at 180
+            })
+        }
     }
     Row(
         Modifier
@@ -877,6 +1031,10 @@ internal fun MosaicCheckbox(node: UiElement, runtime: MosaicRuntime, text: Strin
         Box(
             Modifier
                 .size(MosaicDesign.CHECKBOX_BOX.dp)
+                .graphicsLayer {
+                    scaleX = boxScale.value
+                    scaleY = boxScale.value
+                }
                 .clip(shape)
                 .background(if (checked) palette.primary else Color.Transparent)
                 .border(MosaicDesign.CHECKBOX_BORDER.dp, if (checked) palette.primary else palette.outline, shape)
@@ -979,8 +1137,8 @@ internal fun MosaicRadioGroup(node: UiElement, runtime: MosaicRuntime) {
                 Modifier
                     .heightIn(min = MosaicDesign.CONTROL_MIN.dp)
                     .mosaicClickable(role = Role.RadioButton) {
-                        runtime.handleChange(node, value)
-                        runtime.requestDispatch(node, "change")
+                        // A radio that is already on does not fire again (`_createRadioGroup`).
+                        if (selected != value) runtime.handleChange(node, value)
                     },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(MosaicDesign.CONTROL_GAP.dp),
@@ -1093,7 +1251,7 @@ internal fun MosaicProgress(node: UiElement) {
             val slot by transition.animateFloat(
                 initialValue = 0f,
                 targetValue = 1f,
-                animationSpec = infiniteRepeatable(tween(1300, easing = LinearEasing), RepeatMode.Restart),
+                animationSpec = infiniteRepeatable(tween(1300, easing = MosaicMotion.MaterialStandard), RepeatMode.Restart),
                 label = "slot",
             )
             // 0% left -42% width 40% → 50% left 28% width 58% → 100% left 102% width 40%
@@ -1205,9 +1363,24 @@ internal fun MosaicTabs(node: UiElement, runtime: MosaicRuntime) {
     // tabs, and dropping the measured tab widths would animate the indicator back
     // to zero width.
     val positions = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
-    val index = tabs.indexOfFirst { it.attrs["value"] == selected }.coerceAtLeast(0)
-    val indicatorX by animateFloatAsState(positions[index]?.first ?: 0f, tween(220, easing = MosaicMotion.EmphasizedIn), label = "tab-x")
-    val indicatorWidth by animateFloatAsState(positions[index]?.second ?: 0f, tween(220, easing = MosaicMotion.EmphasizedIn), label = "tab-w")
+    val activeIndex = tabs.indexOfFirst { it.attrs["value"] == selected }.let { if (it >= 0) it else 0 }
+    val index = activeIndex.coerceAtLeast(0)
+    // `_positionTabIndicator()`: the first placement snaps; later switches glide
+    // 280ms `emphasizedIn`.
+    val indicatorX = remember { Animatable(0f) }
+    val indicatorWidth = remember { Animatable(0f) }
+    var placed by remember { mutableStateOf(false) }
+    LaunchedEffect(positions[index], index) {
+        val target = positions[index] ?: return@LaunchedEffect
+        if (!placed) {
+            placed = true
+            indicatorX.snapTo(target.first)
+            indicatorWidth.snapTo(target.second)
+            return@LaunchedEffect
+        }
+        launch { indicatorX.animateTo(target.first, tween(MosaicMotion.TABS, easing = MosaicMotion.EmphasizedIn)) }
+        indicatorWidth.animateTo(target.second, tween(MosaicMotion.TABS, easing = MosaicMotion.EmphasizedIn))
+    }
     val density = LocalDensity.current
 
     Box(Modifier.fillMaxWidth()) {
@@ -1228,6 +1401,7 @@ internal fun MosaicTabs(node: UiElement, runtime: MosaicRuntime) {
             tabs.forEachIndexed { tabIndex, tab ->
                 val active = tab.attrs["value"] == selected
                 var tabFocused by remember(tab) { mutableStateOf(false) }
+                key(tab) {
                 Row(
                     Modifier
                         .onGloballyPositioned { coordinates ->
@@ -1237,9 +1411,9 @@ internal fun MosaicTabs(node: UiElement, runtime: MosaicRuntime) {
                         .onFocusChanged { tabFocused = it.isFocused }
                         .mosaicFocusRing(tabFocused, MosaicShapes.pill, palette.primaryTint)
                         .mosaicClickable {
-                            runtime.handleChange(node, tab.attrs["value"] ?: "")
-                            runtime.requestDispatch(node, "change")
-                            runtime.requestDispatch(tab, "click")
+                            // `_selectTab()`: a tab that is already active is a no-op,
+                            // and choosing a tab only fires the tabs' on-change.
+                            if (!active) runtime.handleChange(node, tab.attrs["value"] ?: "")
                         }
                         .padding(horizontal = MosaicDesign.TAB_PADDING_H.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1261,12 +1435,13 @@ internal fun MosaicTabs(node: UiElement, runtime: MosaicRuntime) {
                         maxLines = 1,
                     )
                 }
+                }
             }
         }
         Box(
             Modifier
-                .offset { IntOffset(indicatorX.roundToInt(), 0) }
-                .width(with(density) { indicatorWidth.toDp() })
+                .offset { IntOffset(indicatorX.value.roundToInt(), 0) }
+                .width(with(density) { indicatorWidth.value.toDp() })
                 .align(Alignment.BottomStart)
                 .height(3.dp)
                 .clip(MosaicShapes.pill)
@@ -1303,9 +1478,11 @@ internal fun MosaicBottomNav(node: UiElement, runtime: MosaicRuntime) {
                 Modifier
                     .weight(1f)
                     .mosaicClickable {
-                        runtime.handleChange(node, item.attrs["value"] ?: "")
-                        runtime.requestDispatch(node, "change")
-                        runtime.requestDispatch(item, "click")
+                        val value = item.attrs["value"] ?: ""
+                        // `_selectNavItem()`: re-pressing the active item is a no-op, and
+                        // the item's own click fires only when it carries `on-click`/`to`.
+                        if (item.attrs["value"] != current) runtime.handleChange(node, value)
+                        if (item.handler != null || item.to != null) runtime.requestDispatch(item, "click")
                     }
                     .padding(
                         start = MosaicDesign.NAV_ITEM_PADDING_H.dp,
@@ -1712,34 +1889,36 @@ internal fun MosaicListBlock(
 
     MosaicList(node) {
         order.forEachIndexed { index, item ->
-            val isDragging = item === dragging
-            MosaicListRow(
-                node = item,
-                runtime = runtime,
-                topDivider = index > 0,
-                modifier = Modifier
-                    .zIndex(if (isDragging) 2f else 0f)
-                    .graphicsLayer { translationY = if (isDragging) dragOffset else 0f }
-                    .onGloballyPositioned {
-                        heights[item] = it.size.height.toFloat()
-                        onBounds(item, it.boundsInRoot())
+            key(item) {
+                val isDragging = item === dragging
+                MosaicListRow(
+                    node = item,
+                    runtime = runtime,
+                    topDivider = index > 0,
+                    modifier = Modifier
+                        .zIndex(if (isDragging) 2f else 0f)
+                        .graphicsLayer { translationY = if (isDragging) dragOffset else 0f }
+                        .onGloballyPositioned {
+                            heights[item] = it.size.height.toFloat()
+                            onBounds(item, it.boundsInRoot())
+                        },
+                    draggable = sortable,
+                    dragging = isDragging,
+                    showHandle = sortable,
+                    onDragStart = {
+                        dragging = item
+                        dragOffset = 0f
                     },
-                draggable = sortable,
-                dragging = isDragging,
-                showHandle = sortable,
-                onDragStart = {
-                    dragging = item
-                    dragOffset = 0f
-                },
-                onDrag = { dragBy(it) },
-                onDragEnd = { endDrag() },
-                shouldIgnoreClick = {
-                    val recent = justDragged && System.currentTimeMillis() - lastDragEnd < 320L
-                    justDragged = false
-                    recent
-                },
-            ) {
-                row(item)
+                    onDrag = { dragBy(it) },
+                    onDragEnd = { endDrag() },
+                    shouldIgnoreClick = {
+                        val recent = justDragged && System.currentTimeMillis() - lastDragEnd < 320L
+                        justDragged = false
+                        recent
+                    },
+                ) {
+                    row(item)
+                }
             }
         }
     }
@@ -1778,8 +1957,9 @@ internal fun MosaicAccordionItem(
                 .onFocusChanged { focused = it.isFocused }
                 .mosaicFocusRing(focused, MosaicShapes.group, palette.primaryTint)
                 .mosaicClickable(interaction = interaction) {
-                    runtime.setVisibleFromUi(node, !open)
-                    runtime.requestDispatch(node, "change")
+                    // Bound: the state subscription animates every bound item; unbound:
+                    // `_applyCollapsible()` flips it here. Either way on-change fires once.
+                    runtime.handleChange(node, !open)
                 }
                 .padding(horizontal = MosaicDesign.LIST_ROW_PADDING_H.dp, vertical = MosaicDesign.LIST_ROW_PADDING_V.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1799,7 +1979,7 @@ internal fun MosaicAccordionItem(
                 MosaicGlyphIcon(MosaicGlyph.CHEVRON_DOWN, 20.dp, palette.onSurfaceVariant)
             }
         }
-        Collapsible(visible = open) {
+        Collapsible(visible = open, fadeContent = true) {
             Column(
                 Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(MosaicDesign.SCROLL_GAP.dp),
@@ -1815,22 +1995,34 @@ data class AlertOrigin(val rect: Rect, val radius: Float)
 @Composable
 internal fun MosaicSidebarOverlay(
     node: UiElement,
+    runtime: MosaicRuntime,
     content: @Composable () -> Unit,
 ) {
     val palette = LocalMosaicPalette.current
     val open = node.visible
     var mounted by remember { mutableStateOf(open) }
-    val progress = remember { Animatable(if (open) 1f else 0f) }
+    val panel = remember { Animatable(if (open) 1f else 0f) }
+    val scrim = remember { Animatable(if (open) 1f else 0f) }
+    // `.mb-sidebar-panel { transition: transform 320ms }`, `.mb-sidebar-scrim { opacity 300ms }`
+    // — open on `emphasized` / `standard`, close on the soft `close` curve.
     LaunchedEffect(open) {
         if (open) mounted = true
-        progress.animateTo(
+        val panelJob = launch {
+            panel.animateTo(
+                if (open) 1f else 0f,
+                tween(MosaicMotion.SIDEBAR_PANEL, easing = if (open) MosaicMotion.EmphasizedIn else MosaicMotion.Close),
+            )
+        }
+        scrim.animateTo(
             if (open) 1f else 0f,
-            tween(if (open) 320 else 300, easing = if (open) MosaicMotion.EmphasizedIn else MosaicMotion.Close),
+            tween(MosaicMotion.SCRIM, easing = if (open) MosaicMotion.Standard else MosaicMotion.Close),
         )
+        panelJob.join()
         if (!open) mounted = false
     }
     if (!mounted) return
-    val fraction = progress.value
+    val fraction = panel.value
+    val scrimFraction = scrim.value
     val panelShape = MosaicShapes.corners(topEnd = 20.dp, bottomEnd = 20.dp)
     // `width: min(320px, 86vw)`
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -1838,8 +2030,9 @@ internal fun MosaicSidebarOverlay(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(palette.scrim.copy(alpha = MosaicMotion.SHEET_SCRIM_ALPHA * fraction))
-                .mosaicClickable { },
+                .background(palette.scrim.copy(alpha = MosaicMotion.SHEET_SCRIM_ALPHA * scrimFraction))
+                // Tapping the scrim asks `on-change` to close the drawer, as `_createSidebar()` does.
+                .mosaicClickable { runtime.handleChange(node, false) },
         )
         Box(
             Modifier
@@ -1849,6 +2042,7 @@ internal fun MosaicSidebarOverlay(
                 .mosaicShadow(MosaicElevation.OVERLAY, panelShape)
                 .clip(panelShape)
                 .background(palette.surface)
+                .mosaicClickable { }
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 24.dp),
         ) {
@@ -1860,30 +2054,42 @@ internal fun MosaicSidebarOverlay(
 @Composable
 internal fun MosaicBottomSheetOverlay(
     node: UiElement,
+    runtime: MosaicRuntime,
     content: @Composable () -> Unit,
 ) {
     val palette = LocalMosaicPalette.current
     val open = node.visible
     var mounted by remember { mutableStateOf(open) }
-    val progress = remember { Animatable(if (open) 1f else 0f) }
+    val panel = remember { Animatable(if (open) 1f else 0f) }
+    val scrim = remember { Animatable(if (open) 1f else 0f) }
+    // `.mb-sheet-panel { transition: transform 340ms }`, `.mb-sheet-scrim { opacity 300ms }`
     LaunchedEffect(open) {
         if (open) mounted = true
-        progress.animateTo(
+        val panelJob = launch {
+            panel.animateTo(
+                if (open) 1f else 0f,
+                tween(MosaicMotion.SHEET_PANEL, easing = if (open) MosaicMotion.EmphasizedIn else MosaicMotion.Close),
+            )
+        }
+        scrim.animateTo(
             if (open) 1f else 0f,
-            tween(if (open) 340 else 280, easing = if (open) MosaicMotion.EmphasizedIn else MosaicMotion.Close),
+            tween(MosaicMotion.SCRIM, easing = if (open) MosaicMotion.Standard else MosaicMotion.Close),
         )
+        panelJob.join()
         if (!open) mounted = false
     }
     if (!mounted) return
-    val fraction = progress.value
+    val fraction = panel.value
+    val scrimFraction = scrim.value
     val shape = MosaicShapes.corners(topStart = 24.dp, topEnd = 24.dp)
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         val maxPanel = maxHeight * MosaicDesign.SHEET_MAX_FRACTION
         Box(
             Modifier
                 .fillMaxSize()
-                .background(palette.scrim.copy(alpha = MosaicMotion.SHEET_SCRIM_ALPHA * fraction))
-                .mosaicClickable { },
+                .background(palette.scrim.copy(alpha = MosaicMotion.SHEET_SCRIM_ALPHA * scrimFraction))
+                // `_createBottomSheet()`: tapping the scrim requests close (`on-change`).
+                .mosaicClickable { runtime.handleChange(node, false) },
         )
         Column(
             Modifier
@@ -1894,6 +2100,7 @@ internal fun MosaicBottomSheetOverlay(
                 .mosaicShadow(MosaicElevation.OVERLAY, shape)
                 .clip(shape)
                 .background(palette.surface)
+                .mosaicClickable { }
                 .verticalScroll(rememberScrollState())
                 .padding(
                     start = MosaicDesign.SHEET_PADDING_H.dp,
@@ -1931,61 +2138,110 @@ internal fun MosaicBottomSheetOverlay(
 /**
  * The in-app alert of `UI.alert` (Web `_showNextDialog()` / `_alertEnter()`).
  *
- * With a smooth transition the dialog grows out of the control that asked for it:
- * it starts at that control's rectangle (uniform scale on the long side, cropped to
- * the rectangle, the squircle outline of the control's radius) and expands to its
- * own size over 420ms `cubic-bezier(0.65, 0.29, 0.01, 1)`, while its title, message
- * and actions come out of a 6px blur and the scrim fades in over the same timeline.
- * Closing replays it backwards with `cubic-bezier(1, 0, .52, .94)`.
+ * `smooth` with a pressed control: the dialog starts at that control's rectangle
+ * (uniform scale on the long side, cropped to the rectangle, the squircle outline of
+ * the control's radius, opacity 0.55) and expands to its own box over 420ms
+ * `emphasizedIn`, its content coming out of a 6px blur, the backdrop fading in on the
+ * same timeline. Closing replays it on the `close` curve (opacity to 0.35) while the
+ * pressed label restores.
  *
- * Without an origin (an alert raised by code rather than by a press) it uses the
- * browser's small slide-in instead.
+ * Any other mode: the classic slide-in — dialog 240ms `emphasizedIn` (opacity 0→1,
+ * `translateY(28px) scale(0.98)` → none), backdrop 140ms `standard`; closing is 280ms
+ * `close` to `scale(0.96)` / opacity 0 with the backdrop fading on `standard`.
+ * `instant` shows and removes the dialog without any animation.
  */
 @Composable
 internal fun MosaicDialog(
     title: String,
     message: String,
+    mode: TransitionMode,
     origin: AlertOrigin?,
     onProgress: (Float) -> Unit,
+    onCloseStart: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val palette = LocalMosaicPalette.current
-    val progress = remember { Animatable(0f) }
     val density = LocalDensity.current
+    val progress = remember { Animatable(if (mode == TransitionMode.INSTANT) 1f else 0f) }
+    val backdrop = remember { Animatable(if (mode == TransitionMode.INSTANT) 1f else 0f) }
+    val exit = remember { Animatable(0f) }
     var dialogBounds by remember { mutableStateOf(Rect.Zero) }
     var closing by remember { mutableStateOf(false) }
-    val geometry = remember(origin, dialogBounds) {
-        if (origin == null || dialogBounds.width <= 0f) null else MosaicMotion.dialogGeometry(origin.rect, dialogBounds, origin.radius)
+    // Smooth alerts grow from the pressed control; other modes slide in.
+    val needsGeometry = mode == TransitionMode.SMOOTH && origin != null
+    val geometry = remember(origin, dialogBounds, needsGeometry) {
+        if (!needsGeometry || origin == null || dialogBounds.width <= 0f) null
+        else MosaicMotion.dialogGeometry(origin.rect, dialogBounds, origin.radius)
     }
+    val ready = !needsGeometry || geometry != null
 
-    LaunchedEffect(origin) {
-        val duration = if (geometry != null) MosaicMotion.TRANSFORM else MosaicMotion.CONTROL + 60
-        val easing = if (geometry != null) MosaicMotion.Transition else MosaicMotion.EmphasizedIn
-        progress.animateTo(1f, tween(duration, easing = easing)) { onProgress(value) }
+    LaunchedEffect(ready, needsGeometry) {
+        if (!ready) return@LaunchedEffect
+        when {
+            mode == TransitionMode.INSTANT -> {
+                progress.snapTo(1f)
+                backdrop.snapTo(1f)
+            }
+            geometry != null -> {
+                launch { backdrop.animateTo(1f, tween(MosaicMotion.TRANSFORM, easing = MosaicMotion.EmphasizedIn)) }
+                progress.animateTo(1f, tween(MosaicMotion.TRANSFORM, easing = MosaicMotion.EmphasizedIn)) { onProgress(value) }
+            }
+            else -> {
+                launch { backdrop.animateTo(1f, tween(MosaicMotion.FAST, easing = MosaicMotion.Standard)) }
+                progress.animateTo(1f, tween(MosaicMotion.DIALOG_SLIDE, easing = MosaicMotion.EmphasizedIn))
+            }
+        }
     }
 
     fun close() {
         if (closing) return
+        if (mode == TransitionMode.INSTANT) {
+            onDismiss()
+            return
+        }
         closing = true
+        onCloseStart()
     }
 
     LaunchedEffect(closing) {
         if (!closing) return@LaunchedEffect
-        val duration = if (geometry != null) MosaicMotion.TRANSFORM else MosaicMotion.STANDARD
-        val easing = if (geometry != null) MosaicMotion.Close else MosaicMotion.Close
-        progress.animateTo(0f, tween(duration, easing = easing)) { onProgress(value) }
+        if (geometry != null) {
+            val backdropJob = launch { backdrop.animateTo(0f, tween(MosaicMotion.TRANSFORM, easing = MosaicMotion.Close)) }
+            progress.animateTo(0f, tween(MosaicMotion.TRANSFORM, easing = MosaicMotion.Close))
+            backdropJob.join()
+        } else {
+            launch { backdrop.animateTo(0f, tween(MosaicMotion.STANDARD, easing = MosaicMotion.Standard)) }
+            exit.animateTo(1f, tween(MosaicMotion.STANDARD, easing = MosaicMotion.Close))
+        }
         onDismiss()
     }
 
     val fraction = progress.value
-    val scrimAlpha = if (geometry != null) {
-        MosaicMotion.DIALOG_SCRIM_ALPHA * fraction
+    val scrimAlpha = MosaicMotion.DIALOG_SCRIM_ALPHA * backdrop.value
+    val revealing = needsGeometry && !ready
+    val dialogAlpha: Float
+    val contentAlpha: Float
+    val contentBlur: Float
+    val slidePx: Float
+    val entryScale: Float
+    if (geometry != null) {
+        dialogAlpha = if (closing) {
+            MosaicMotion.lerp(0.35f, 1f, fraction)
+        } else {
+            MosaicMotion.lerp(0.55f, 1f, fraction)
+        }
+        contentAlpha = if (closing) 1f else fraction
+        contentBlur = if (closing) 0f else MosaicMotion.DIALOG_BLUR * (1f - fraction)
+        slidePx = 0f
+        entryScale = 1f
     } else {
-        MosaicMotion.DIALOG_SCRIM_ALPHA * min(1f, fraction * 3f)
+        val e = exit.value
+        dialogAlpha = if (closing) 1f - e else fraction
+        contentAlpha = dialogAlpha
+        contentBlur = 0f
+        slidePx = if (closing) 0f else with(density) { 28.dp.toPx() } * (1f - fraction)
+        entryScale = if (closing) MosaicMotion.lerp(1f, 0.96f, e) else MosaicMotion.lerp(0.98f, 1f, fraction)
     }
-    val contentBlur = if (geometry != null) 6f * (1f - fraction) else 0f
-    val slide = if (geometry == null) 28f * (1f - fraction) else 0f
-    val entryScale = if (geometry == null) 0.98f + 0.02f * fraction else 1f
 
     Box(
         Modifier
@@ -1999,9 +2255,10 @@ internal fun MosaicDialog(
                 .padding(20.dp)
                 .widthIn(min = MosaicDesign.DIALOG_MIN.dp, max = MosaicDesign.DIALOG_MAX.dp)
                 .onGloballyPositioned { dialogBounds = it.boundsInRoot() }
+                .then(if (revealing) Modifier.graphicsLayer { alpha = 0f } else Modifier)
                 .mosaicClipTransform(
                     dx = geometry?.let { MosaicMotion.lerp(it.dx, 0f, fraction) } ?: 0f,
-                    dy = geometry?.let { MosaicMotion.lerp(it.dy, 0f, fraction) } ?: with(density) { slide.dp.toPx() },
+                    dy = geometry?.let { MosaicMotion.lerp(it.dy, 0f, fraction) } ?: slidePx,
                     scale = geometry?.let { MosaicMotion.lerp(it.scale, 1f, fraction) } ?: entryScale,
                     insets = geometry?.let { CropInsets.lerp(it.insets, CropInsets.NONE, fraction) } ?: CropInsets.NONE,
                     radius = geometry?.let { MosaicMotion.lerp(it.radius, 0f, fraction) } ?: 0f,
@@ -2009,12 +2266,13 @@ internal fun MosaicDialog(
                 .mosaicShadow(MosaicElevation.OVERLAY, MosaicShapes.dialog)
                 .clip(MosaicShapes.dialog)
                 .background(palette.surface)
+                .graphicsLayer { alpha = dialogAlpha }
                 .mosaicClickable { }
                 .padding(MosaicDesign.DIALOG_PADDING.dp),
         ) {
             Column(
                 Modifier
-                    .graphicsLayer { alpha = if (geometry != null) 0.2f + 0.8f * fraction else fraction }
+                    .graphicsLayer { alpha = contentAlpha }
                     .mosaicBlur(contentBlur.dp, enabled = contentBlur > 0.05f),
             ) {
                 Text(

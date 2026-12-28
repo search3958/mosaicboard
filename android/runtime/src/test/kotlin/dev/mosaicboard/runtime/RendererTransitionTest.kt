@@ -21,8 +21,10 @@ class RendererTransitionTest {
     private fun app(
         windowAttrs: String = "",
         buttonAttrs: String = "",
+        detailsAttrs: String = "",
+        manifestExtra: String = "",
     ): Map<String, String> = mapOf(
-        "manifest.json" to """{"name":"Nav","entry":{"ui":"app/main.ui","wren":"app/main.wren"},"screens":{"details":"app/details.ui"}}""",
+        "manifest.json" to """{"name":"Nav","entry":{"ui":"app/main.ui","wren":"app/main.wren"},"screens":{"details":"app/details.ui"}$manifestExtra}""",
         "app/main.ui" to """
             <window title="Main"$windowAttrs>
               <column>
@@ -31,7 +33,7 @@ class RendererTransitionTest {
             </window>
         """.trimIndent(),
         "app/details.ui" to """
-            <window title="Details">
+            <window title="Details"$detailsAttrs>
               <column><text id="detailsText">Details</text></column>
             </window>
         """.trimIndent(),
@@ -109,7 +111,9 @@ class RendererTransitionTest {
 
     @Test
     fun instantSkipsTheAnimation() {
-        val (runtime, renderer) = boot(app(windowAttrs = """ transition="instant""""))
+        // Web `_defaultTransition(destination)` reads the destination's window (or the
+        // manifest), not the window that was left behind.
+        val (runtime, renderer) = boot(app(detailsAttrs = " transition=\"instant\""))
         val button = runtime.tree!!.byId("go")
         renderer.recordBounds(button, Rect(0f, 0f, 100f, 48f))
 
@@ -121,8 +125,40 @@ class RendererTransitionTest {
     }
 
     @Test
+    fun aManifestDefaultTransitionAppliesWhenNoElementDeclaresOne() {
+        val (runtime, renderer) = boot(app(manifestExtra = ""","transition":"fullscreen""""))
+        val button = runtime.tree!!.byId("go")
+        renderer.recordBounds(button, Rect(0f, 0f, 100f, 48f))
+
+        runtime.requestDispatch(button)
+
+        assertEquals(TransitionMode.FULLSCREEN, renderer.transition?.mode)
+    }
+
+    @Test
+    fun theModeUsedForwardIsReplayedOnBack() {
+        // Main declares smooth, the pressed button fullscreen. Returning from Details
+        // (which declares no transition of its own) must replay fullscreen.
+        val (runtime, renderer) = boot(app(windowAttrs = " transition=\"smooth\"", buttonAttrs = " transition=\"fullscreen\""))
+        val button = runtime.tree!!.byId("go")
+        val rect = Rect(0f, 0f, 100f, 48f)
+        renderer.recordBounds(button, rect)
+        runtime.requestDispatch(button)
+        assertEquals(TransitionMode.FULLSCREEN, renderer.transition?.mode)
+        assertEquals("fullscreen", runtime.historyEntries.single().transition)
+        renderer.finishTransition(renderer.transition!!.id)
+
+        runtime.requestBack()
+        assertEquals("main", runtime.currentScreen)
+        assertEquals(TransitionMode.FULLSCREEN, renderer.transition?.mode)
+        assertEquals(true, renderer.transition?.back)
+        assertEquals(rect, renderer.transition?.origin)
+        assertEquals(emptyList<HistoryEntry>(), runtime.historyEntries)
+    }
+
+    @Test
     fun thePressedElementsModeWinsOverTheWindow() {
-        val (runtime, renderer) = boot(app(windowAttrs = """ transition="smooth"""", buttonAttrs = """ transition="fullscreen""""))
+        val (runtime, renderer) = boot(app(windowAttrs = " transition=\"smooth\"", buttonAttrs = " transition=\"fullscreen\""))
         val button = runtime.tree!!.byId("go")
         renderer.recordBounds(button, Rect(0f, 0f, 100f, 48f))
 

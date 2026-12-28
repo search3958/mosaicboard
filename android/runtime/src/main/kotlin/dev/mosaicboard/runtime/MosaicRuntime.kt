@@ -8,9 +8,41 @@ interface UiRendererHost {
     /** The tree changed (values, visibility, DOM): redraw on the next frame. */
     fun invalidate()
     fun showAlert(message: String)
+    /** Same as [showAlert], with the pressed control whose label blurs away / the alert grows from. */
+    fun showAlert(message: String, trigger: UiElement?) = showAlert(message)
     fun showToast(message: String, actionLabel: String?, onAction: (() -> Unit)?)
     fun showError(error: MosaicException)
 }
+
+/**
+ * Scroll positions of a window and every `<scroll>` inside it, in document order —
+ * the same shape as Web `captureScroll()` (`{ window, scrolls }`).
+ */
+data class ScrollSnapshot(val window: Int, val scrolls: List<Int>)
+
+/**
+ * A renderer that can read and write scroll offsets. The runtime captures a screen's
+ * offsets when it leaves it and replays them when `back()` mounts the screen again.
+ */
+interface ScrollHost {
+    fun captureScroll(): ScrollSnapshot?
+    fun restoreScroll(state: ScrollSnapshot?)
+}
+
+/** One entry of the back stack: the screen, the transition mode it was left with, and its scroll offsets. */
+data class HistoryEntry(val screen: String, val transition: String, val scroll: ScrollSnapshot?)
+
+/**
+ * What the next screen swap should animate: direction, effective mode, the pressed
+ * element (forward origin) and the scroll snapshot to restore (back). The renderer
+ * consumes it in [ComposeRenderer.invalidate] on the main thread.
+ */
+data class PendingSwap(
+    val direction: String,
+    val mode: TransitionMode,
+    val trigger: UiElement?,
+    val restoreScroll: ScrollSnapshot?,
+)
 
 /**
  * The mosaicboard runtime: loads an app bundle, compiles its Wren code in the
@@ -60,7 +92,7 @@ class MosaicRuntime(
     var uiFile: String = ""
         private set
     private var uiUrl: String = ""
-    private val history = ArrayList<String>()
+    private val history = ArrayList<HistoryEntry>()
     private var started = false
     private var mounted = false
     private var pendingAction: PendingAction? = null
@@ -73,6 +105,39 @@ class MosaicRuntime(
 
     /** Screens behind the current one; the renderer uses it to tell back from forward. */
     val historyDepth: Int get() = history.size
+
+    /** Back stack entries, parallel to the screen names, as Web `_historyEntries`. */
+    val historyEntries: List<HistoryEntry> get() = history.toList()
+
+    private var pendingSwap: PendingSwap? = null
+
+    /** Takes the swap description left by the latest navigate/back (and forgets it). */
+    fun consumePendingSwap(): PendingSwap? {
+        val swap = pendingSwap
+        pendingSwap = null
+        return swap
+    }
+
+    /** The `transition` attribute of the mounted window, used for alerts with no trigger. */
+    fun currentWindowTransition(): String? = tree?.attrs?.get("transition")
+
+    /** An element of the mounted screen by id (used for tab panels and lookups). */
+    fun elementById(id: String): UiElement? = idIndex[id]
+
+    private fun captureScroll(): ScrollSnapshot? =
+        (renderer as? ScrollHost)?.let { host ->
+            try {
+                host.captureScroll()
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+    private fun pendingTriggerTransition(trigger: UiElement?): String? =
+        trigger?.transition ?: trigger?.attrs?.get("transition")
+
+    private fun defaultTransition(root: UiElement): String =
+        root.attrs["transition"] ?: manifest?.transition ?: "smooth"
 
     /** The element that started the latest UI event, so a transition can grow from it. */
     var lastDispatchElement: UiElement? = null
@@ -459,8 +524,12 @@ class MosaicRuntime(
         return try {
             engine.callApp(binding, manifest?.wrenEntry ?: "main.wren")
             runPendingAction()
+            // The press has been handled (navigate/alert read it synchronously): drop
+            // it so a later timer- or HTTP-driven action cannot inherit a stale origin.
+            lastDispatchElement = null
             true
         } catch (err: Throwable) {
+            lastDispatchElement = null
             report(
                 err.asMosaic(ErrorCodes.WREN_RUNTIME_ERROR, "Event handler '$binding' failed").also {
                     it.element = it.element ?: elementLabel(node)
@@ -543,9 +612,16 @@ class MosaicRuntime(
     fun navigate(screen: String) {
         val rel = resolveScreen(screen)
         val root = loadScreen(screen, rel)
+        // The pressed element's `transition` wins over the destination's default;
+        // record the mode used so going back can replay it in reverse.
+        val trigger = lastDispatchElement
+        lastDispatchElement = null
+        val mode = TransitionMode.parse(pendingTriggerTransition(trigger) ?: defaultTransition(root))
         if (screen != currentScreen) {
-            history.add(currentScreen)
+            val scroll = captureScroll()
+            history.add(HistoryEntry(currentScreen, mode.name.lowercase(), scroll))
         }
+        pendingSwap = PendingSwap("forward", mode, trigger, restoreScroll = null)
         swapScreen(screen, rel, root)
     }
 
@@ -553,10 +629,15 @@ class MosaicRuntime(
         if (history.isEmpty()) {
             throw MosaicException(ErrorCodes.UI_HISTORY_EMPTY, "UI.back: no previous screen in history", file = uiFile)
         }
-        val target = history.last()
+        val entry = history.last()
+        val target = entry.screen
         val rel = resolveScreen(target)
+        // Load first: a broken target must leave history untouched.
         val root = loadScreen(target, rel)
         history.removeAt(history.size - 1)
+        lastDispatchElement = null
+        val mode = TransitionMode.parse(entry.transition ?: defaultTransition(root))
+        pendingSwap = PendingSwap("back", mode, trigger = null, restoreScroll = entry.scroll)
         swapScreen(target, rel, root)
     }
 
@@ -718,7 +799,10 @@ class MosaicRuntime(
 
     override fun uiAlert(message: String) {
         val target = renderer ?: throw MosaicException(ErrorCodes.RENDER_ERROR, "UI.alert: no renderer is attached", file = uiFile)
-        dispatcher { target.showAlert(message) }
+        // Capture the trigger here (Wren executor thread): the main-thread alert must
+        // animate from the press that asked for it, even if another click arrives first.
+        val trigger = lastDispatchElement
+        dispatcher { target.showAlert(message, trigger) }
     }
 
     override fun uiLog(message: String) {

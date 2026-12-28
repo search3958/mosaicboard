@@ -32,7 +32,7 @@ android/
 │   │   ├── Theme.kt               # ブランドカラー #449966 から Web と同じ配合で配色を導出
 │   │   ├── Platform.kt            # プラットフォーム抽象・AppLauncher のポリシー（純粋関数）
 │   │   └── AndroidPlatform.kt     # PackageManager / HTTP / Clipboard / 通知 / 保存 / 画像
-│   └── src/test/kotlin/...        # JVM 単体テスト（100 件）
+│   └── src/test/kotlin/...        # JVM / Robolectric 単体テスト（128 件）
 └── app/                           # デモホスト（アプリ一覧 + 実行）
     └── src/main/
         ├── kotlin/dev/mosaicboard/app/MainActivity.kt
@@ -108,17 +108,24 @@ Example ごとに Wren VM・状態・Storage の名前空間が独立してい�
 
 | 対象 | 動き |
 |---|---|
-| `transition="smooth"` | 押した要素の矩形を実測し、その位置・サイズから**クロップを解きながら**中心へ拡大（`cubic-bezier(0.65, 0.29, 0.01, 1)` / 420ms）。背後は `scale(0.94)` と暗幕（ブラーなし） |
-| `transition="fullscreen"` | 新画面は右端から**左 50% クロップ**を解きながら中央へ、旧画面は `-50%` スライド＋暗転 |
+| `transition="smooth"` | 押した要素の矩形を実測し、その位置・サイズから**クロップを解きながら**中心へ拡大（`cubic-bezier(0.65, 0.29, 0.01, 1)` / 420ms）。ウィンドウ内容は同じタイムラインで opacity 0→1・`blur(4px)` 解消。背後は `scale(0.94)` と暗幕（ブラーなし） |
+| `transition="fullscreen"` | 新画面は右端から**左 50% クロップ**を解きながら中央へ、旧画面は `-50%` スライド＋`brightness(0.72)` 相当の暗転 |
 | `transition="instant"` | 即時切替 |
-| `back()` | smooth / fullscreen とも**逆再生**で元の矩形・元の位置へ戻る（開いたときの矩形を記憶） |
-| ダイアログ | 背景 36% の暗幕＋0.92→1 のスケールとフェード（外側タップで閉じる） |
-| ボトムシート / サイドバー | 下 / 左からスライド（340 / 320ms、閉じは `cubic-bezier(1, 0, .52, .94)`）＋暗幕 |
-| `UI.show/hide` | 高さ＋フェード（240ms）。子は自然な高さで測ってから畳む |
-| 数値・テキスト | 数値は増減方向へ上下フェード、それ以外はクロスフェード（180ms） |
-| スイッチ / チェック / タブ / ナビ | ノブ移動・パス描画・インジケータのスライド・選択ピルの拡大 |
+| 起点なしの遷移 | 前進は 280ms `standard` で opacity 0.5→1 のフェード、戻りは 420ms `close` で 1→0（`enterScreen` / `leaveScreen` と同じ分岐） |
+| 初回マウント | `transition!="instant"` なら opacity 0.65→1 の 280ms フェード |
+| `back()` | 前進時に使った**モードと起点矩形を履歴に記録**し、そのまま逆再生（`fullscreen` で開いた画面は戻りも `fullscreen` スライド） |
+| スクロール | 画面を離れるときにウィンドウと各 `<scroll>` の位置を `ScrollSnapshot` として履歴に保存し、`back()` で新しいツリーのコンポーズ前に復元。前進先は必ず先頭から。オーバースクロールのグロー／ストレッチは無効（Web と同じ） |
+| ダイアログ | `smooth`＋起点ありは押した要素の矩形から `emphasizedIn` 420ms で拡大（内容 6px ブラー、背景 36% の暗幕）。それ以外は 240ms のスライドイン。閉じは `close` 曲線。**外側タップで閉じ、キューに入った次のアラートへ連続表示**。閉じ始めに押した要素のラベルを 280ms `standard` で復帰 |
+| ボトムシート / サイドバー | 下 / 左からスライド（パネル 340 / 320ms、暗幕 300ms、開きは `emphasizedIn` / `standard`、閉じは `close` 曲線）。**暗幕タップで `on-change(false)`**（Web の `_createBottomSheet` / `_createSidebar` と同じ） |
+| ドロップダウン | 開き 200ms `emphasizedIn`（opacity 0→1、scale 0.92→1、-6px から下降）、閉じ 180ms `close`（scale→0.94）。閉じアニメ中はポップアップを残してから外す |
+| `UI.show/hide` | 高さ 240ms（開き `emphasizedIn` / 閉じ `close`）。アコーディオン本文は開きで 30ms 遅れて opacity・ブラー・-4px から復帰、閉じは 140ms `standard` でフェード |
+| 数値・テキスト | 数値は増減方向へ上下フェード（`clamp(行の高さ×0.6, 8, 18)px`）、それ以外はクロスフェード（180ms） |
+| スイッチ / チェック / ラジオ / タブ / ナビ | ノブ移動・パス描画 220ms＋ボックスのスプリングポップ・ドット拡大。タブインジケータは 280ms、初回配置はスナップ。**選択済みタブ／ナビ項目の再タップは no-op**、`on-change` は 1 回だけ（子の `click` は `on-click`/`to` があるときだけ） |
+| タブパネル | `<tab panel="id">` のパネルは選択中のタブのときだけ展開（Web `_applyTabPanels` と同じ） |
+| テキスト入力 | キャレットは Web v5（`74056a7`）と同じく**既定でスムーズ**（`caret="native"` で標準キャレット）。フォーカス・入力・IME 変換終了から 700ms は点灯固定、その後 1.1s 周期（点灯 539 / 消灯 561）。初回配置はスナップ・それ以降は 90ms で滑る。選択範囲・IME 変換中はネイティブに戻す。フォーカスで `bringIntoView`、`adjustResize` で IME の上に収まる |
 
-`transition` の優先順位は **押した要素 → 遷移元の `<window>` → manifest → `smooth`**（Web と同じ）。
+`transition` の優先順位は **押した要素 → 遷移先の `<window>` → manifest → `smooth`**（Web の `_defaultTransition(destination)` と同じ）。
+戻りは前進時に記録したモードを再生します。
 
 ## Wren API
 
@@ -168,7 +175,7 @@ AppLauncher.packageName()   // 自分自身のパッケージ名
 
 ## テスト
 
-`./gradlew testDebugUnitTest` で 100 件。主な内容:
+`./gradlew testDebugUnitTest` で 128 件。主な内容:
 
 - `ParserTest` — 要素・属性・エンティティ・断片・エラー位置
 - `ValidatorTest` — 属性型、`radius` 禁止、親子規則、重複 id / value、slider/progress の相関、DOM 属性変更
@@ -186,7 +193,19 @@ AppLauncher.packageName()   // 自分自身のパッケージ名
 - `MosaicMotionTest` — `transition` の解釈、`radiusCap`、`smoothGeometry`（スケール・中心移動・クロップ・
   ローカル半径・可視矩形）、`cropInsets`、補間、数値の増減方向、時間とイージングの定数
 - `RendererTransitionTest` — 前進は押した要素の矩形から始まること、戻りは記憶した矩形への逆再生、
-  `instant` はアニメなし、要素の `transition` がウィンドウより優先されること、履歴の深さ
+  `instant` はアニメなし、要素の `transition` がウィンドウより優先されること、履歴の深さ、
+  遷移先の `<window>` / manifest の既定遷移、前進時に使ったモードを戻りで再生すること
+- `MotionParityTest` — `screenTiming()` の分岐（起点あり前進 420ms `transition`、起点なし 280ms フェード、
+  fullscreen 戻り、smooth 戻りの `close` フェード）、ウィジェットの時間表、キャレット点滅の状態機械
+  （フォーカス後 700ms 固定→539/561ms、入力で固定し直す、選択・IME・ブラーで隠す）
+- `StateParityTest` — 履歴の `{screen, transition, scroll}` 記録と `back()` でのスクロール復元、
+  前進先がスクロールを継承しないこと、`handleChange` の単発通知とハンドラ無しでの無音、
+  暗幕によるシート／サイドバー閉じ、アコーディオン開閉、タブパネルの可視性、
+  アラートのキューと `instant` トリガー、画面切替でのアラート／エラートースト破棄、
+  トースト／エラートーストの置き換えで識別子が進むこと
+- `UiParityTest` — Robolectric + Compose の実レンダラーで、入力欄の文字・フォーカスが再描画と
+  遷移完了後も保たれること、fullscreen 往復でのスクロール復元、タブパネル・アコーディオン・
+  チェックボックス・ドロップダウンの動作と単発通知、アラートのキュー表示と暗幕タップでの閉じ
 - `MosaicMotionTest` の追加分 — smooth アラートの幾何（長辺スケール・中心移動・クロップ・スケール後の角丸）、
   トリガーより大きいダイアログのクランプ、退化入力
 - `SortableListTest` — 行キー（`value` → ラベル → 連番）、bound 値による並び替え（`_applyListOrder` 相当）、
@@ -204,8 +223,11 @@ AppLauncher.packageName()   // 自分自身のパッケージ名
 - `minSdk 26`（Chicory の要件）。
 - `Notify.requestPermission` はホスト Activity の権限フローを代行しないため、現在の許可状態を返します。
 - `Download` は API 29+ で MediaStore の Downloads、それ以前はアプリ専用外部領域に保存します。
-- ぼかし（アラートの内容・トリガーの文字、トーストの出入り）は **Android 12（API 31）以上**でのみ描画されます。
+- ぼかし（ウィンドウ内容の遷移・コラプス、アラートの内容・トリガーの文字、トーストの出入り）は **Android 12（API 31）以上**でのみ描画されます。
   それ以前は同じタイムラインのフェードだけになります（`Modifier.blur` の制約）。
+- 実機・エミュレータでの目視確認はこの環境では行っていません（APK のビルド・JVM テスト・
+  Robolectric による描画キャプチャ・Compose テスト規則での操作まで）。
+- `tabs` のパネル切替・`UI.show/hide` の高さアニメは、ブロック文脈（`window`/`column`/`card` などの直下）でのみ畳まれます。`row` 直下の要素は即時に表示／非表示が切り替わります。
 - 影は Web の 2 層 drop-shadow を 1 層のプラットフォーム影で近似しています（高さは CSS のぼけ幅に、
   濃さは CSS の alpha に合わせています）。輪郭はスクワークルのままです。
 - `list sortable` は**長押しで行をつかむ**方式です（ブラウザの pointer ドラッグはタッチのスクロールと
@@ -213,5 +235,3 @@ AppLauncher.packageName()   // 自分自身のパッケージ名
 - `UI.alert` は OK・外側タップで閉じます。Android の戻るキーはアラートではなく画面を戻します
   （ホスト Activity が `runtime.back()` を呼ぶため）。
 - `image` の `src` はアプリ相対パス（asset）に対応。ネットワーク画像は未対応です。
-- 実機・エミュレータでの目視確認はこの環境では行っていません（APK のビルド・JVM テスト・
-  Robolectric による描画キャプチャまで）。
