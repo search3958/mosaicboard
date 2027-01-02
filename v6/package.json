@@ -1,0 +1,12 @@
+{
+  "name": "mosaicboard-v6",
+  "version": "6.0.0",
+  "private": true,
+  "type": "module",
+  "description": "mosaicboard v6 — cross-platform UI runtime (.ui + Wren) with a host-renderer contract for Web (DOM) and React Native / Expo",
+  "scripts": {
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test:expo": "npm --prefix expo run typecheck",
+    "bundle:expo-demo": "node tools/bundle-expo-demo.mjs"
+  }
+}

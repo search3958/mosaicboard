@@ -1,0 +1,19 @@
+{
+  "expo": {
+    "name": "Mosaicboard v6",
+    "slug": "mosaicboard-v6",
+    "version": "6.0.0",
+    "orientation": "default",
+    "userInterfaceStyle": "light",
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    },
+    "android": {
+      "package": "dev.mosaicboard.v6expo"
+    },
+    "ios": {
+      "supportsTablet": true
+    }
+  }
+}

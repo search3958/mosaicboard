@@ -1,0 +1,22 @@
+<window title="@string/details.title" transition="fullscreen" primary="#7A4FBF" back="auto">
+  <scroll padding="20" spacing="18">
+    <card>
+      <text size="22">@string/details.title</text>
+      <text size="15">@string/details.description</text>
+    </card>
+
+    <row spacing="10">
+      <button id="detailAlert" variant="tonal" icon="info" on-click="alertHere">@string/details.alert</button>
+      <button id="goBack" variant="tonal" on-click="goBack">@string/details.back</button>
+      <button id="detailSettings" variant="tonal" to="settings" transition="instant">@string/details.settingsInstant</button>
+    </row>
+
+    <text id="detailStatus" bind="detailStatus">@string/details.opened</text>
+
+    <chat-bubble side="received" time="now">@string/details.bubble</chat-bubble>
+
+    <list>
+      <list-item value="first" icon="folder" on-click="detailTapped">@string/details.row</list-item>
+    </list>
+  </scroll>
+</window>
