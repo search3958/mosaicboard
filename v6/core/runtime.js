@@ -45,7 +45,7 @@ import { I18nCatalog, isLocaleTag, hasStringRefs, validateLocaleResource } from 
 const MANIFEST_FIELDS = new Set(['name', 'version', 'description', 'entry', 'runtime', 'screens', 'theme', 'transition', 'defaultLocale', 'locales']);
 const MAX_EMBED_DEPTH = 5;
 const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
-const TRANSITION_MODES = new Set(['smooth', 'fullscreen', 'instant']);
+const TRANSITION_MODES = new Set(['smooth', 'fullscreen', 'slide', 'instant']);
 // Components whose visible text starts from text content and can be localised.
 const TEXT_LOCALIZABLE = new Set(['text', 'badge', 'button', 'chip', 'list-item', 'chat-bubble']);
 // Tags whose runtime value is derived from their text content.
@@ -132,7 +132,7 @@ export function validateManifest(manifest, { file = 'manifest.json' } = {}) {
   }
   if (manifest.transition !== undefined) {
     if (typeof manifest.transition !== 'string' || !TRANSITION_MODES.has(manifest.transition)) {
-      fail(`Manifest field 'transition' must be "smooth", "fullscreen" or "instant"`);
+      fail(`Manifest field 'transition' must be "smooth", "fullscreen", "slide" or "instant"`);
     }
   }
   if (manifest.defaultLocale !== undefined && !isLocaleTag(manifest.defaultLocale)) {

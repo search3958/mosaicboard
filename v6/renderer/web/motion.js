@@ -161,6 +161,8 @@ export function insetCss(insets, radius = 0) {
 export const SMOOTH_BACK_SCALE = 0.94;
 /** Opening and closing smooth transitions share one duration so reverse matches. */
 export const SMOOTH_DURATION = DURATION.transform;
+/** iOS-style push/pop slide (`transition="slide"`). */
+export const SLIDE_DURATION = 380;
 
 /** Geometry of a smooth screen/dialog expansion from a pressed element. */
 export function smoothGeometry(rect, view = viewport(), radius = 16) {
@@ -223,6 +225,38 @@ export function enterScreen(windowEl, { mode = 'smooth', origin = null, scrim = 
   if (mode === 'instant') return null;
   windowEl.classList.add('mb-transform-running');
   const done = () => windowEl.classList.remove('mb-transform-running');
+
+  // slide: an iOS-style push. The new screen enters from the right edge (full
+  // frame, no crop) while the screen behind drifts a third of the way left
+  // and dims. It needs no pressed-element origin: any navigation slides in.
+  if (mode === 'slide') {
+    if (!behind && prefersReducedMotion()) {
+      const fadeOnly = fade(windowEl, [0.5, 1], DURATION.standard);
+      onFinish(fadeOnly, done);
+      if (!fadeOnly) done();
+      return fadeOnly;
+    }
+    const slideOptions = { duration: SLIDE_DURATION, easing: EASING.transition, fill: 'both' };
+    const animation = animate(windowEl, [
+      { transform: 'translateX(100%)' },
+      { transform: 'translateX(0%)' },
+    ], slideOptions);
+    if (behind) {
+      const behindAnimation = animate(behind, [
+        { transform: 'translateX(0%)', filter: 'brightness(1)' },
+        { transform: 'translateX(-30%)', filter: 'brightness(0.86)' },
+      ], slideOptions);
+      onFinish(behindAnimation, () => {
+        try { behindAnimation.cancel(); } catch { /* ignore */ }
+      });
+    }
+    onFinish(animation, () => {
+      try { animation.cancel(); } catch { /* ignore */ }
+      done();
+    });
+    if (!animation) done();
+    return animation;
+  }
 
   if (!origin || prefersReducedMotion()) {
     const animation = fade(windowEl, [0.5, 1], DURATION.standard);
@@ -313,7 +347,24 @@ export async function leaveScreen(windowEl, { mode = 'smooth', origin = null, sc
   windowEl.classList.add('mb-transform-running');
   const view = viewport(windowEl);
   let animation;
-  if (mode === 'fullscreen') {
+  if (mode === 'slide') {
+    // Reverse of the push: the child leaves to the right while the parent
+    // returns from -30% and brightens.
+    const slideOptions = { duration: SLIDE_DURATION, easing: EASING.transition, fill: 'both' };
+    animation = animate(windowEl, [
+      { transform: 'translateX(0%)' },
+      { transform: 'translateX(100%)' },
+    ], slideOptions);
+    if (behind) {
+      const behindAnimation = animate(behind, [
+        { transform: 'translateX(-30%)', filter: 'brightness(0.86)' },
+        { transform: 'translateX(0%)', filter: 'brightness(1)' },
+      ], slideOptions);
+      onFinish(behindAnimation, () => {
+        try { behindAnimation.cancel(); } catch { /* ignore */ }
+      });
+    }
+  } else if (mode === 'fullscreen') {
     const options = { duration: DURATION.transform, easing: EASING.transition, fill: 'both' };
     animation = animate(windowEl, [
       { transform: 'translateX(0%)', clipPath: 'inset(0px 0px 0px 0%)' },

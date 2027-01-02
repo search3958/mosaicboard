@@ -42,6 +42,43 @@ v6/
 └── tests/                     ホスト契約・RN ホスト・実 Wren 実行のテスト
 ```
 
+## v6 の追加機能（v6.0 のまま後方互換で追加）
+
+### プログレッシブブラーヘッダー `<toolbar blur="progressive">`
+
+`toolbar` に `blur="progressive"`（または `none`、既定）を付けると、**sticky のガラスヘッダー**になります。
+Web レンダラーはヘッダー内に 6 層のバックドロップ層（`blur(1.5px)` → `2.5px` → `4px` → `6px` → `9px` → `13px`）と
+サーフェスの色味（tint）を `.mb-blur-layers` として描画します。各層は `mask-image: linear-gradient(...)` で
+下に向かってフェードするようマスクされ（割合は 116px ヘッダー基準: 67.2% / 53.4% / 39.7% / 25.9% / 12.1% / 32.8%）、
+スクロールしてヘッダーの裏を通る内容が段階的にぼけます。
+
+```xml
+<window back="false">
+  <column>
+    <toolbar title="今日" blur="progressive">
+      <button on-click="search">検索</button>
+    </toolbar>
+    <column>…スクロールする内容…</column>
+  </column>
+</window>
+```
+
+- ヘッダーは `position: sticky; top: 0` で、**スクロールする親の中に置く**のが基本です
+  （`<scroll>` 内、または `.mb-window-content` 自体がスクロールする画面）。
+- tint の色は `--mb-blur-tint` で差し替えられます（ライトは白 78%→0、ダークは黒 82%→0 が既定）。
+- `blur` は `toolbar` 専用の属性で、`toolbar` 以外に書くと検証エラーになります。値は `progressive` / `none` のみ。
+- RN ホストでは無視されます（ヘッダーは通常の `View` のまま）。
+
+### iOS 風スライド遷移 `transition="slide"`
+
+画面遷移モードに `slide` を追加しました（`window` / `button` / `list-item` / `fab-action` / `bottom-nav-item` /
+`manifest.json` の `transition`）。
+
+- 進む: 新画面が**右端から全画面のままスライドイン**（`translateX(100%) → 0`、380ms、`cubic-bezier(.65,.29,.01,1)`）。
+  背後の画面は左へ 30% 退き、`brightness(0.86)` で少し暗くなります。押した要素の矩形（origin）は不要です。
+- 戻る: 逆再生（子画面が右へ抜け、親画面が -30% から戻る）。`UI.back()` / ヘッダー戻るの履歴にモードが保存されます。
+- `prefers-reduced-motion: reduce` ではフェードのみ。RN ホストでは従来どおりアトミックな差し替えです。
+
 ## ホストレンダラー契約（`createHostRenderer`）
 
 ランタイムは DOM に一切触れません。描画はすべて「ホストレンダラー」が担当し、

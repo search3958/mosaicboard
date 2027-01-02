@@ -81,7 +81,7 @@ export const COMPONENTS = Object.freeze({
     required: ['value', 'label'],
     attrs: ['id', 'value', 'label', 'icon', 'to', 'on-click', 'transition'],
   },
-  toolbar: { kind: 'container', allowsText: true, attrs: ['id', 'title', 'width', 'padding', 'spacing'] },
+  toolbar: { kind: 'container', allowsText: true, attrs: ['id', 'title', 'width', 'padding', 'spacing', 'blur'] },
   'chat-bubble': {
     kind: 'container',
     allowsText: true,
@@ -149,7 +149,8 @@ const BACK_MODES = new Set(['auto', 'true', 'false']);
 const BUTTON_VARIANTS = new Set(['filled', 'tonal', 'outlined', 'text', 'elevated']);
 const PROGRESS_VARIANTS = new Set(['circular', 'linear']);
 const BUTTON_SIZES = new Set(['xs', 's', 'm', 'l', 'xl']);
-const TRANSITIONS = new Set(['smooth', 'fullscreen', 'instant']);
+const TRANSITIONS = new Set(['smooth', 'fullscreen', 'slide', 'instant']);
+const TOOLBAR_BLUR_MODES = new Set(['none', 'progressive']);
 const CARET_MODES = new Set(['native', 'smooth']);
 const BUBBLE_SIDES = new Set(['sent', 'received']);
 const SCREEN_NAME = /^[A-Za-z_][A-Za-z0-9_-]*$/;
@@ -325,7 +326,15 @@ function validateAttributeValue(node, schema, name, value) {
       throw invalidAttr(
         node,
         name,
-        `Attribute 'transition' on <${node.tag}> must be "smooth", "fullscreen" or "instant", got "${value}"`,
+        `Attribute 'transition' on <${node.tag}> must be "smooth", "fullscreen", "slide" or "instant", got "${value}"`,
+      );
+    }
+  } else if (name === 'blur') {
+    if (node.tag !== 'toolbar' || !TOOLBAR_BLUR_MODES.has(value)) {
+      throw invalidAttr(
+        node,
+        name,
+        `Attribute 'blur' on <${node.tag}> must be "none" or "progressive", got "${value}"`,
       );
     }
   } else if (name === 'caret') {

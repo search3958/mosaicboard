@@ -833,6 +833,24 @@ export class WebRenderer {
     const el = doc.createElement('div');
     el.className = 'mb-toolbar';
     el.setAttribute('role', 'toolbar');
+    // blur="progressive": a sticky glass header. Six stacked backdrop layers
+    // (1.5px → 13px) masked so the blur fades out toward the bottom edge, plus a
+    // surface tint — content scrolls behind it and dissolves gradually.
+    if (node.attrs.blur === 'progressive') {
+      el.classList.add('mb-toolbar-blur');
+      const layers = doc.createElement('div');
+      layers.className = 'mb-blur-layers';
+      layers.setAttribute('aria-hidden', 'true');
+      for (let level = 1; level <= 6; level += 1) {
+        const layer = doc.createElement('div');
+        layer.className = `mb-blur-layer mb-blur-${level}`;
+        layers.appendChild(layer);
+      }
+      const tint = doc.createElement('div');
+      tint.className = 'mb-blur-layer mb-blur-tint';
+      layers.appendChild(tint);
+      el.appendChild(layers);
+    }
     if (node.attrs.title !== undefined) {
       const title = doc.createElement('span');
       title.className = 'mb-toolbar-title';

@@ -1420,6 +1420,72 @@ body {
 }
 .mb-toolbar-text { color: var(--mb-on-surface-variant); font-size: 13px; }
 
+/* <toolbar blur="progressive"> — sticky glass header with a progressive blur.
+   Six backdrop layers (1.5px → 13px) are masked so the blur is strongest at the
+   very top and dissolves toward the bottom edge (the mask stops are the same
+   fractions as the 116px header of 손안능: 78/116, 62/116, ... ), topped by a
+   surface tint. Content scrolls underneath the opaque-free header and blurs
+   gradually as it passes behind it. Colours come from --mb-blur-tint so an app
+   can swap the tint in dark mode. */
+.mb-toolbar.mb-toolbar-blur {
+  position: sticky;
+  top: 0;
+  z-index: 25;
+  background: transparent;
+  border-radius: 0;
+  overflow: visible;
+  isolation: auto;
+}
+.mb-toolbar.mb-toolbar-blur > *:not(.mb-blur-layers) {
+  position: relative;
+  z-index: 1;
+}
+.mb-blur-layers {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.mb-blur-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.mb-blur-1 {
+  -webkit-backdrop-filter: blur(1.5px); backdrop-filter: blur(1.5px);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 67.2%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0, #000 67.2%, transparent 100%);
+}
+.mb-blur-2 {
+  -webkit-backdrop-filter: blur(2.5px); backdrop-filter: blur(2.5px);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 53.4%, transparent 89.7%);
+  mask-image: linear-gradient(to bottom, #000 0, #000 53.4%, transparent 89.7%);
+}
+.mb-blur-3 {
+  -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 39.7%, transparent 77.6%);
+  mask-image: linear-gradient(to bottom, #000 0, #000 39.7%, transparent 77.6%);
+}
+.mb-blur-4 {
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 25.9%, transparent 63.8%);
+  mask-image: linear-gradient(to bottom, #000 0, #000 25.9%, transparent 63.8%);
+}
+.mb-blur-5 {
+  -webkit-backdrop-filter: blur(9px); backdrop-filter: blur(9px);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 12.1%, transparent 48.3%);
+  mask-image: linear-gradient(to bottom, #000 0, #000 12.1%, transparent 48.3%);
+}
+.mb-blur-6 {
+  -webkit-backdrop-filter: blur(13px); backdrop-filter: blur(13px);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, transparent 32.8%);
+  mask-image: linear-gradient(to bottom, #000 0, transparent 32.8%);
+}
+.mb-blur-tint {
+  background: var(--mb-blur-tint, linear-gradient(to bottom, rgba(255, 255, 255, 0.78) 0, rgba(255, 255, 255, 0.46) 34.5%, rgba(255, 255, 255, 0) 100%));
+}
+
 /* --- Chat bubbles --- */
 .mb-chat-row { display: flex; width: 100%; }
 .mb-chat-row-sent { justify-content: flex-end; }
